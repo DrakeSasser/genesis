@@ -1,0 +1,65 @@
+<script lang="ts">
+  import type { Book, Item, Panel } from './api'
+  import Blocks from './Blocks.svelte'
+
+  let { book, seams, open, beat }: { book: Book; seams: boolean; open: (p: Panel) => void; /** Opens a story beat by id. */ beat?: (id: string) => void } = $props()
+  const dm = $derived(book.reader === 'dm')
+
+  const revealArticle = (i: Item) => open({ kind: 'reveal', title: `${i.name}, without its DM-only parts`, items: [{ article: i.id! }] })
+  const revealPart = (i: Item) => (dm ? (index: number) => open({ kind: 'reveal', title: `One DM-only part of ${i.name}`, items: [{ article: i.id!, index }] }) : undefined)
+  const level = (depth: number) => 'h' + Math.min(3 + depth, 5)
+</script>
+
+{#snippet edge(slug: string, title: string, which: 'intro' | 'outro', blocks: Book['chapters'][0]['intro'])}
+  {#if blocks.length}
+    <div class={which} id="{which}-{slug}">
+      {#if dm}<button class="edit" onclick={() => open({ kind: 'chapter', slug, title, which })}>Edit {which}</button>{/if}
+      <Blocks {blocks} />
+    </div>
+  {:else if dm && seams}
+    <button class="slot" onclick={() => open({ kind: 'chapter', slug, title, which })}>Write an {which} for this chapter (optional)</button>
+  {/if}
+{/snippet}
+
+{#each book.chapters as c (c.slug)}
+  <section id="ch-{c.slug}">
+    <h2><small>Chapter {c.number}</small>{c.title}</h2>
+    {@render edge(c.slug, c.title, 'intro', c.intro)}
+    {#each c.items as i (i.anchor)}
+      {#if i.isGroup}
+        <svelte:element this={level(i.depth)} class="grp" id={i.anchor}>{i.name}</svelte:element>
+      {:else}
+        <article id={i.anchor} class={{ run: i.runIn, lead: i.lead }}>
+          {#if dm}
+            <div class="acts">
+              <button aria-label="Reveal {i.name}" onclick={() => revealArticle(i)}>Reveal</button>
+              <button aria-label="Edit {i.name}" onclick={() => open({ kind: 'article', id: i.id! })}>Edit</button>
+            </div>
+            {#if seams}<span class="seam">{i.id}, {i.words} words, {i.knownBy.length ? 'known by ' + i.knownBy.join(', ') : 'hidden from every group'}</span>{/if}
+          {/if}
+          {#if !i.runIn && !i.lead}
+            <svelte:element this={level(i.depth)}>{i.name.replace(/^(Feat|Metamagic|Warlock): (.*)$/, '$2 ($1)')}</svelte:element>
+          {/if}
+          {#if i.beats?.length}<div class="beats-here">{#each i.beats as b (b.id)}<button type="button" class="quiet" onclick={() => beat?.(b.id)}>Story beat: {b.name}</button>{/each}</div>{/if}
+          {#if i.facts.length}<Blocks blocks={[{ kind: 'stats', text: '', rows: i.facts }]} />{/if}
+          {#if i.blocks.length}
+            <Blocks blocks={i.blocks} runIn={i.runIn ? i.name : ''} reveal={revealPart(i)} />
+          {:else}
+            <p>{#if i.runIn}<strong class="rh">{i.name}.</strong>{/if} <em class="empty">Nothing written yet.</em></p>
+          {/if}
+        </article>
+      {/if}
+    {:else}
+      <p class="empty">No articles in this chapter yet.</p>
+    {/each}
+    {@render edge(c.slug, c.title, 'outro', c.outro)}
+  </section>
+{/each}
+
+{#if book.unplaced.length}
+  <section id="unplaced">
+    <h2>Not in the book yet</h2>
+    <p>These articles exist but aren't listed in the outline.</p>
+    <ul>{#each book.unplaced as a (a.id)}<li><button class="text" onclick={() => open({ kind: 'article', id: a.id })}>{a.name}</button></li>{/each}</ul>
+  </section>
+{/if}

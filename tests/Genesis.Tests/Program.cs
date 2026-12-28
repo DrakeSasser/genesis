@@ -1,0 +1,658 @@
+using Genesis.Core;
+
+// Plain checks with no test packages, so they run anywhere:  dotnet run --project tests/Genesis.Tests
+// Every check gets its own copy of the sample world, so your real one is never touched.
+
+var repo = FindRepo();
+var source = Path.Combine(repo, "sample-world");
+var real = Path.Combine(repo, "world");
+var failed = 0;
+
+Check("Reading and saving an article changes nothing in the file", w =>
+{
+    foreach (var f in Directory.EnumerateFiles(Path.Combine(w.Root, "articles"), "*.md", SearchOption.AllDirectories))
+    {
+        var text = File.ReadAllText(f).ReplaceLineEndings("\n");
+        Equal(text, Article.Parse("x", text).Serialize(), Path.GetFileName(f));
+    }
+});
+
+Check("Every article is in the DM's book once, with no problems", w =>
+{
+    var (world, book) = w.Book("dm");
+    Equal(world.Articles.Count, book.Chapters.SelectMany(c => c.Items).Count(i => i.Id is not null));
+    Equal("", string.Join("; ", book.Problems));
+    Equal(0, book.Unplaced.Count);
+});
+
+Check("A group reads only what it has learned", w =>
+{
+    w.Fixture();
+    var text = w.Text("tuesday");
+    Has(text, "Public words"); Has(text, "Learned secret");
+    foreach (var s in new[] { "Other secret", "Maybe later", "Whispered", "Name me", "Hidden Order", "vault.png", ":::", "{dm", "{todo", "17" }) Lacks(text, s);
+    Lacks(w.Text("sunday"), "Learned secret");
+});
+
+Check("A DM-only note with another marker inside is hidden to its end", w =>
+{
+    w.Fixture();
+    foreach (var note in new[] { "{dm: Sly {check insight 15} tail}", "{dm: Sly {todo: who} tail}", "{dm: Sly {dm: deeper {todo: x} more} tail}", "{dm: Sly {todo: who} tail", "{dm: Sly {todo: who tail" })
+    {
+        w.File("articles/place/town.md", $"---\nname: \"Town\"\ntype: \"place\"\nvisibility: \"dm\"\n---\n\nPublic start. {note}\n");
+        var text = w.Text("tuesday");
+        Has(text, "Public start.");
+        foreach (var s in new[] { "Sly", "tail", "more", "}\"", "who" }) Lacks(text, s);
+    }
+});
+
+Check("To-dos are listed in the book's order, and exact matches are grouped", w =>
+{
+    w.TodoFixture();
+    var todos = Todos.All(w.Store.Load());
+    Equal("Mayor|Say more|Rook's tell|mayor|Lost", string.Join("|", todos.Select(t => t.Text)));
+    var mayor = todos[0].Places;
+    Equal("One, intro|Town|Town|Rook|One, outro", string.Join("|", mayor.Select(p => p.Name)));
+    Equal("0 0|0 0|1 1|0 0|1 0", string.Join("|", mayor.Select(p => $"{p.Index} {p.Nth}")));
+    Equal("intro-one|place-town|place-town|person-rook|outro-one", string.Join("|", mayor.Select(p => p.Anchor)));
+    Equal("Text|Text|Dm|Dm|Text", string.Join("|", mayor.Select(p => p.Kind)));
+    Equal("The town is run by |, a friend of the Spy.", mayor[1].Before + "|" + mayor[1].After);
+    Equal(null, todos[^1].Places[0].Anchor); // its article isn't in the outline
+});
+
+Check("Filling in a to-do changes the chosen places and nothing else", w =>
+{
+    w.TodoFixture();
+    string All() => string.Join("\n====\n", Directory.EnumerateFiles(w.Root, "*.md", SearchOption.AllDirectories).Order().Select(f => f + File.ReadAllText(f)));
+    var original = All();
+    var places = Todos.All(w.Store.Load())[0].Places;
+    var done = w.Store.FillTodos("Mayor", "[[Rook]] $1", [.. places.Where(p => p.Name != "Rook").Select(p => new TodoRef(p.Where, p.Index, p.Version))]);
+    Equal(2, done.Count);
+    var expected = original.Split("\n====\n").Select(f => f.Contains("rook.md") ? f : f.Replace("{todo: Mayor}", "[[Rook]] $1").Replace("{todo:  Mayor }", "[[Rook]] $1"));
+    Equal(string.Join("\n====\n", expected), All());
+    Equal("Rook", string.Join("|", Todos.All(w.Store.Load()).Single(t => t.Text == "Mayor").Places.Select(p => p.Name)));
+    w.Store.UndoFill(done);
+    Equal(original, All());
+});
+
+Check("Filling in is all or nothing when a file has changed", w =>
+{
+    w.TodoFixture();
+    var refs = Todos.All(w.Store.Load())[0].Places.Select(p => new TodoRef(p.Where, p.Index, p.Version)).ToList();
+    var town = File.ReadAllText(Path.Combine(w.Root, "articles/place/town.md"));
+    File.AppendAllText(Path.Combine(w.Root, "articles/person/rook.md"), "\nEdited elsewhere.\n");
+    Throws<ConflictException>(() => w.Store.FillTodos("Mayor", "X", refs));
+    Equal(town, File.ReadAllText(Path.Combine(w.Root, "articles/place/town.md")));
+    var fresh = Todos.All(w.Store.Load())[0].Places[1];
+    Throws<ConflictException>(() => w.Store.FillTodos("Say more", "X", [new(fresh.Where, fresh.Index, fresh.Version)])); // not that to-do
+    Throws<InvalidEditException>(() => w.Store.FillTodos("Mayor", "a\n:::dm\nb", [new(fresh.Where, fresh.Index, fresh.Version)]));
+    Throws<KeyNotFoundException>(() => w.Store.FillTodos("Mayor", "X", [new("../outline", 0, "")]));
+    var done = w.Store.FillTodos("Mayor", "X", [new(fresh.Where, fresh.Index, fresh.Version)]);
+    File.AppendAllText(Path.Combine(w.Root, "articles/place/town.md"), "\nMore.\n");
+    Throws<ConflictException>(() => w.Store.UndoFill(done));
+});
+
+Check("Removing a to-do leaves a tidy sentence", w =>
+{
+    foreach (var (from, to) in new[] { ("Run by {todo: a}.", "Run by."), ("A {todo: a} b", "A b"), ("One.\n\n{todo: a}\n\nTwo.", "One.\n\nTwo."), ("One. {todo: a}\n\nTwo.", "One.\n\nTwo."), ("{todo: a}", ""), ("{todo: a}\n\nB.", "B."), ("A.\n\n\n\nB {todo: a} c.", "A.\n\n\n\nB c."), ("- a\n- {todo: a} b", "- a\n- b") })
+    {
+        w.File("articles/place/x.md", $"---\nname: \"X\"\ntype: \"place\"\n---\n\n{from}\n");
+        var p = Todos.All(w.Store.Load()).Single(t => t.Text == "a").Places[0];
+        w.Store.FillTodos("a", " ", [new(p.Where, p.Index, p.Version)]);
+        Equal(to, w.Get("place/x").Body);
+    }
+});
+
+Check("An ordinary edit shows which to-dos it replaced, and with what", _ =>
+{
+    string Diff(string a, string b) => string.Join("; ", Todos.Between(a, b).Select(r => $"{r.Text}={r.With ?? "?"}"));
+    Equal("", Diff("A {todo: x} b.", "A {todo: x} b, and more."));
+    Equal("x=Vey", Diff("Run by {todo: x} since spring.", "Run by Vey since spring. More words."));
+    Equal("x=Vey; y=the pier", Diff("Run by {todo: x} from {todo: y}.", "Run by Vey from the pier."));
+    Equal("x=Vey", Diff("1. North {todo: x}\n2. South {todo: x}", "1. North {todo: x}\n2. South Vey"));
+    Equal("x=?", Diff("One. {todo: x}\n\nTwo.", "One.\n\nTwo."));
+    Equal("x={todo: y}", Diff("Run by {todo: x} now.", "Run by {todo: y} now."));
+    Equal("x=?", Diff("Run by {todo: x} now.", "All of it was rewritten."));
+    Equal("x=Vey", Diff("{todo: x}", "Vey"));
+    Equal("x=?", Diff("a{todo: x}{todo: y}b", "aVey{todo: y}b"));
+});
+
+Check("New groups know nothing that is still hidden", w =>
+{
+    w.Fixture();
+    Lacks(w.Text("nobody"), "Public words");
+});
+
+Check("Mistakes in a block hide text instead of showing it", w =>
+{
+    w.Fixture();
+    w.File("articles/place/open.md", "---\nname: \"Open Block\"\nvisibility: \"players\"\n---\n\nFine.\n\n:::dm #a\nUnclosed secret\n\nMore secret");
+    w.File("articles/place/odd.md", "---\nname: \"Odd Block\"\nvisibility: \"players\"\n---\n\n:::secret\nOdd secret\n:::\n\nShown {dm: inline secret");
+    w.File("articles/place/bare.md", "No fields at all, so hidden.");
+    w.File("outline.txt", "# One\nOpen Block\nOdd Block\nplace/bare\n");
+    var text = w.Text("tuesday");
+    Has(text, "Fine."); Has(text, "Shown");
+    foreach (var s in new[] { "Unclosed", "More secret", "Odd secret", "inline secret", "No fields" }) Lacks(text, s);
+    True(w.Book("dm").Item2.Problems.Count >= 2, "the DM is told");
+});
+
+Check("A secret name in readable text is reported for that group", w =>
+{
+    w.Fixture();
+    var a = w.Get("place/town");
+    w.Store.SaveArticle(a.Id, a.Name, a.Type, true, "They fear the hidden order.", a.Version);
+    True(w.Book("tuesday").Item2.Problems.Any(p => p.Contains("Hidden Order")), "reported");
+});
+
+Check("Links to hidden articles become plain text", w =>
+{
+    w.Fixture();
+    var blocks = w.Text("tuesday");
+    Has(blocks, "meets Rook"); Lacks(blocks, "person-rook");
+    Has(w.Text("dm"), "#person-rook");
+});
+
+Check("Renaming an article updates links, the outline and intros", w =>
+{
+    w.Fixture();
+    w.File("chapters/one.md", "---\nname: \"One\"\ntype: \"chapter\"\nvisibility: \"dm\"\n---\n\n# Intro\n\nMeet [[Rook]].\n\n# Outro\n");
+    var a = w.Get("person/rook");
+    w.Store.SaveArticle(a.Id, "Raven", a.Type, false, a.Body, a.Version);
+    var (world, book) = w.Book("dm");
+    Has(w.Get("place/town").Body, "[[Raven]]"); Has(world.Chapter("one").Intro, "[[Raven]]");
+    Equal("", string.Join("; ", book.Problems)); Equal(0, book.Unplaced.Count);
+    Has(File.ReadAllText(Path.Combine(w.Root, "outline.txt")), "  Raven");
+});
+
+Check("Saving over someone else's edit is refused", w =>
+{
+    w.Fixture();
+    var a = w.Get("place/town");
+    w.Store.SaveArticle(a.Id, a.Name, a.Type, true, "First", a.Version);
+    Throws<ConflictException>(() => w.Store.SaveArticle(a.Id, a.Name, a.Type, true, "Second", a.Version));
+    Equal("First", w.Get("place/town").Body);
+});
+
+Check("New articles land where they were asked to, hidden", w =>
+{
+    w.Fixture();
+    var a = w.Store.CreateArticle("Café Óra", "place", "Town", null);
+    Equal("place/cafe-ora", a.Id); Equal(false, a.KnownToAll);
+    var names = w.Book("dm").Item2.Chapters[0].Items.Select(i => i.Name).ToList();
+    Equal("Town,Rook,Café Óra,Hidden Order", string.Join(",", names)); // after everything nested under Town
+    Throws<InvalidEditException>(() => w.Store.CreateArticle("town", "place", null, "One"));
+    Throws<InvalidEditException>(() => w.Store.CreateArticle("Bad [name]", "place", null, "One"));
+    Throws<InvalidEditException>(() => w.Store.CreateArticle("Escape", "../../x", null, "One"));
+});
+
+Check("Only known articles can be saved, so no path escapes the folder", w =>
+    Throws<KeyNotFoundException>(() => w.Store.SaveArticle("../outline", "x", "place", false, "x", "x")));
+
+Check("Intros and outros start hidden and follow the same rules", w =>
+{
+    w.Fixture();
+    var c = w.Store.SaveChapter("one", "Opening words.\n\n:::dm\nIntro secret\n:::", "Closing words.", false, w.Store.Load().Chapter("one").Article.Version);
+    Lacks(w.Text("tuesday"), "Opening words");
+    w.Store.SaveChapter("one", c.Intro, c.Outro, true, c.Article.Version);
+    var text = w.Text("tuesday");
+    Has(text, "Opening words"); Has(text, "Closing words"); Lacks(text, "Intro secret");
+    var v = w.Store.ReadOutline();
+    w.Store.SaveOutline(v.Text.Replace("# One", "# Uno"), v.Version);
+    Has(w.Text("tuesday"), "Opening words"); // a retitled chapter keeps them
+});
+
+Check("Windows line endings are read the same way", w =>
+{
+    var text = "---\r\nname: \"A\"\r\nvisibility: \"players\"\r\n---\r\n\r\nOne\r\n\r\n:::dm #x\r\nTwo\r\n:::\r\n";
+    var a = Article.Parse("a", text);
+    Equal("A", a.Name); Equal(true, a.KnownToAll); Equal(2, Blocks.Split(a.Body).Count);
+});
+
+Check("DM-only blocks get an id so each can be revealed alone", _ =>
+{
+    var body = Blocks.AddMissingIds(":::dm\nA\n:::\n\n:::dm #keep\nB\n:::");
+    var ids = Blocks.Split(body).Select(b => b.PartId).ToList();
+    True(ids[0]?.Length == 6 && ids[1] == "keep", body);
+});
+
+Check("The sample world behaves as the spec describes", w =>
+{
+    var early = w.Text("new-group");
+    foreach (var t in new[] { "doppelganger", "bribes", "cellar", "follows them", "name the innkeeper" }) Lacks(early, t);
+    Has(early, "ruled by the Captain"); Lacks(early, "person-captain-vey");
+    var later = w.Text("later-on");
+    Has(later, "The real Vey is dead"); Lacks(later, "answers to"); Has(later, "dead. Insight check"); Lacks(later, "DC 15"); Lacks(later, " 15");
+});
+
+Check("The player site holds only what each group knows", w =>
+{
+    var site = w.Publisher(out var output);
+    var groups = site.Publish();
+    var files = Directory.EnumerateFiles(output, "*", SearchOption.AllDirectories).ToDictionary(f => Path.GetRelativePath(output, f).Replace('\\', '/'), File.ReadAllText);
+    var all = string.Join("\n", files.Values);
+    foreach (var t in new[] { "answers to", "Drowned Choir", "bribes", "follows them home", "New group", "Later on", "later-on", "captain-vey#", "person/" }) Lacks(all, t);
+    var (a, b) = (groups[0], groups[1]);
+    True(a.Link.Length == 20 && a.Link != b.Link, "separate links");
+    Lacks(files[$"{a.Link}/book.json"], "Captain Vey"); Has(files[$"{b.Link}/book.json"], "Captain Vey");
+    Lacks(files["index.html"], a.Link); Lacks(files["404.html"], a.Link); Lacks(files["robots.txt"], a.Link);
+    Has(files[$"{b.Link}/book.json"], "(#a-captain-vey)"); // links still work under their new names
+    Equal(a.Link, w.Publisher(out _).Preview()[0].Link, "links stay the same");
+});
+
+Check("Publishing shows what is new, and leaves other groups alone", w =>
+{
+    var site = w.Publisher(out var output);
+    var first = site.Publish();
+    var other = Path.Combine(output, first[1].Link, "book.json");
+    var before = File.ReadAllText(other);
+    var g = Path.Combine(w.Root, "groups.json");
+    File.WriteAllText(g, new System.Text.RegularExpressions.Regex("\"place/saltmere\"").Replace(File.ReadAllText(g), "\"place/saltmere\", \"person/captain-vey\"", 1));
+    var next = site.Preview();
+    Equal("The Gull and Anchor", string.Join(",", next[0].Gaps));
+    Equal("Captain Vey", string.Join(",", next[0].Added)); Equal(0, next[1].Added.Count + next[1].Changed.Count);
+    site.Publish();
+    Equal(before, File.ReadAllText(other));
+});
+
+Check("A leak for one group stops the whole publish", w =>
+{
+    var site = w.Publisher(out var output);
+    var g = Path.Combine(w.Root, "groups.json");
+    File.WriteAllText(g, File.ReadAllText(g).Replace("#doppelganger", "#loyalty"));
+    Throws<InvalidEditException>(() => site.Publish());
+    True(!Directory.Exists(output), "nothing written");
+    True(site.Preview()[1].Blocked.Count == 1, "reason shown");
+});
+
+Check("Publishing never clears a folder it didn't make", w =>
+{
+    var site = w.Publisher(out var output);
+    Directory.CreateDirectory(output); File.WriteAllText(Path.Combine(output, "thesis.txt"), "x");
+    Throws<InvalidEditException>(() => site.Publish());
+    True(File.Exists(Path.Combine(output, "thesis.txt")), "still there");
+});
+
+RevealItem Vey(string? part = null) => new("person/captain-vey", part);
+
+Check("Revealing a secret shows exactly that text, to that group only", w =>
+{
+    var site = w.Publisher(out var output); site.Publish();
+    var r = new Revealer(w.Store, site);
+    var links = w.Store.Load().Groups.ToDictionary(g => g.Id, g => g.Link);
+    var other = File.ReadAllText(Path.Combine(output, links["later-on"], "book.json"));
+    var p = r.Preview("new-group", [Vey("doppelganger")]);
+    Equal("Captain Vey", string.Join(",", p.Shown.Select(s => s.Name))); True(p.Shown[0].IsNew, "comes with its article");
+    var text = string.Join("\n", p.Shown[0].Blocks.Select(b => b.Text));
+    Has(text, "since winter"); Has(text, "The real Vey is dead"); Lacks(text, "answers to");
+    Lacks(w.Text("new-group"), "real Vey"); // looking changes nothing
+    Lacks(File.ReadAllText(Path.Combine(output, links["new-group"], "book.json")), "Captain Vey");
+    True(r.Reveal("new-group", [Vey("doppelganger")]), "site rebuilt");
+    var now = File.ReadAllText(Path.Combine(output, links["new-group"], "book.json"));
+    Has(now, "The real Vey is dead"); Lacks(now, "answers to"); Has(now, "\"recent\":[{\"anchor\":\"a-captain-vey\"");
+    Equal(other, File.ReadAllText(Path.Combine(output, links["later-on"], "book.json")));
+});
+
+Check("A reveal leaves unfinished edits elsewhere at home", w =>
+{
+    var site = w.Publisher(out var output); site.Publish();
+    var town = w.Get("place/saltmere");
+    w.Store.SaveArticle(town.Id, town.Name, town.Type, false, town.Body + "\n\nHalf a thought about", town.Version);
+    var fresh = w.Store.CreateArticle("The Lighthouse", "place", "Saltmere", null);
+    var r = new Revealer(w.Store, site);
+    r.Reveal("new-group", [Vey()]);
+    var files = string.Join("", Directory.EnumerateFiles(output, "book.json", SearchOption.AllDirectories).Select(File.ReadAllText));
+    Lacks(files, "Half a thought"); Lacks(files, "Lighthouse");
+    Equal(0, site.Preview()[1].Added.Count); True(site.Preview()[0].Changed.Contains("Saltmere"), "still waiting to be published");
+    // An article written since the last publish can be revealed, and lands in its place.
+    w.Store.SaveArticle(fresh.Id, fresh.Name, fresh.Type, false, "It hasn't been lit in years.", fresh.Version);
+    r.Reveal("new-group", [new(fresh.Id)]);
+    var names = w.Store.Snapshot.Load().Outline[0].Nodes.Select(n => n.Title);
+    Equal("Introduction,Saltmere,The Gull and Anchor,The Lighthouse,Tidebound", string.Join(",", names));
+});
+
+Check("The DM is told when an edited article changes another group's page", w =>
+{
+    var site = w.Publisher(out _); site.Publish();
+    var a = w.Get("person/captain-vey");
+    w.Store.SaveArticle(a.Id, a.Name, a.Type, false, a.Body.Replace("since winter", "since spring"), a.Version);
+    var p = new Revealer(w.Store, site).Preview("new-group", [Vey()]);
+    Equal("Later on: Captain Vey", string.Join("; ", p.Others.Select(o => $"{o.Group}: {string.Join(",", o.Articles)}")));
+});
+
+Check("A renamed article can be revealed without breaking the published copy", w =>
+{
+    var site = w.Publisher(out var output); site.Publish();
+    var a = w.Get("person/captain-vey");
+    w.Store.SaveArticle(a.Id, "Captain Moss", a.Type, false, a.Body, a.Version);
+    new Revealer(w.Store, site).Reveal("new-group", [Vey()]);
+    var link = w.Store.Load().Groups[0].Link;
+    var text = File.ReadAllText(Path.Combine(output, link, "book.json"));
+    Has(text, "Captain Moss"); Has(text, "[the Captain](#a-captain-moss)");
+});
+
+Check("A reveal that names a secret is stopped, unless that is revealed too", w =>
+{
+    var site = w.Publisher(out var output); site.Publish();
+    var r = new Revealer(w.Store, site);
+    var p = r.Preview("new-group", [Vey("loyalty")]);
+    True(p.Blocked.Count == 1 && p.Mentions.Any(m => m.Secret && m.Name == "Drowned Choir"), "named and blocked");
+    Throws<InvalidEditException>(() => r.Reveal("new-group", [Vey("loyalty")]));
+    Lacks(w.Text("new-group"), "answers to");
+    r.Reveal("new-group", [Vey("loyalty"), new("faction/drowned-choir")]);
+    Has(w.Text("new-group"), "answers to");
+    Equal("", string.Join(",", Directory.EnumerateDirectories(w.Root).Select(Path.GetFileName).Where(d => d!.StartsWith(".published."))), "leftovers");
+});
+
+Check("A reveal can be taken back", w =>
+{
+    var site = w.Publisher(out var output); site.Publish();
+    var r = new Revealer(w.Store, site);
+    r.Reveal("new-group", [Vey("doppelganger")]);
+    r.TakeBack("new-group", Vey("doppelganger"));
+    var text = File.ReadAllText(Path.Combine(output, w.Store.Load().Groups[0].Link, "book.json"));
+    Has(text, "since winter"); Lacks(text, "real Vey");
+    r.TakeBack("new-group", Vey());
+    Lacks(File.ReadAllText(Path.Combine(output, w.Store.Load().Groups[0].Link, "book.json")), "Captain Vey");
+    Equal(0, w.Store.Load().Groups[0].Learned.Count);
+    // Undoing a reveal that brought its article along takes both away again.
+    var undo = r.Preview("new-group", [Vey("doppelganger")]).Undo;
+    Equal("person/captain-vey,", string.Join(",", undo.Select(i => i.Article + "," + i.Part)));
+});
+
+Check("Before the first publish, a reveal is only remembered", w =>
+{
+    var site = w.Publisher(out var output);
+    True(!new Revealer(w.Store, site).Reveal("new-group", [Vey()]), "not built");
+    True(!Directory.Exists(output), "no site"); Has(w.Text("new-group"), "since winter");
+});
+
+Check("A block with no id can still be revealed", w =>
+{
+    w.File("articles/person/captain-vey.md", w.Get("person/captain-vey").Serialize().Replace(":::dm #loyalty", ":::dm").Replace("[[Drowned Choir]]", "someone"));
+    var r = new Revealer(w.Store, w.Publisher(out _));
+    r.Reveal("new-group", [new("person/captain-vey", null, 1)]);
+    var text = w.Text("new-group");
+    Has(text, "answers to"); Lacks(text, "real Vey");
+});
+
+Check("Choosing who can see an article waits for the next publish", w =>
+{
+    w.Fixture();
+    var p = w.Publisher(out var output);
+    var reveal = new Revealer(w.Store, p);
+    string Site(string group) => File.ReadAllText(Path.Combine(output, w.Store.Load().Groups.Single(g => g.Id == group).Link, "book.json"));
+    p.Publish();
+    var made = w.Store.CreateArticle("Old Mill", "place", "Town", null);
+    Equal(false, made.KnownToAll);
+    w.Store.SetAccess(made.Id, ["tuesday"], []);
+    w.Store.SetAccess("person/rook", ["tuesday"], []); // already published, but hidden from them
+    Has(w.Text("tuesday"), "Old Mill"); // the DM's preview of the next publish
+    Lacks(w.Text("sunday"), "Old Mill");
+    Lacks(Publisher.ToJson(p.PreviewBook("tuesday", false)!.Value.Book), "A spy.");
+    Has(Publisher.ToJson(p.PreviewBook("tuesday", true)!.Value.Book), "A spy.");
+
+    reveal.Reveal("tuesday", [new("place/town", "two")]); // an unrelated reveal sends only itself
+    Has(Site("tuesday"), "Other secret");
+    Lacks(Site("tuesday"), "A spy.");
+    Lacks(Site("tuesday"), "Old Mill");
+    Has(string.Join(" ", reveal.Preview("tuesday", [new("person/rook")]).Shown.Select(s => s.Name)), "Rook"); // still new to them
+
+    p.Publish();
+    Has(Site("tuesday"), "A spy.");
+    Has(Site("tuesday"), "Old Mill");
+    Lacks(Site("sunday"), "A spy.");
+    Equal(1, w.Store.Load().Groups[0].Learned.Count); // only the reveal counts as learned in play
+    Lacks(File.ReadAllText(Path.Combine(w.Root, "groups.json")), "pending");
+});
+
+Check("Hiding an article from a group takes its secrets back too", w =>
+{
+    w.Fixture();
+    w.Store.SetAccess("place/town", [], ["tuesday"]);
+    var g = w.Store.Load().Groups[0];
+    Equal(0, g.Articles.Count + g.Parts.Count);
+    Lacks(w.Text("tuesday"), "Public words");
+    Has(w.Text("sunday"), "Public words");
+    Throws<InvalidEditException>(() => w.Store.SetAccess("place/town", ["nobody-here"], []));
+    Equal(true, w.Store.CreateArticle("Fair", "event", null, "One", true).KnownToAll);
+    Has(w.Text("nobody"), "Fair");
+});
+
+Check("Revealing something that was waiting sends it now", w =>
+{
+    w.Fixture();
+    var p = w.Publisher(out var output);
+    p.Publish();
+    w.Store.SetAccess("person/rook", ["tuesday"], []);
+    new Revealer(w.Store, p).Reveal("tuesday", [new("person/rook")]);
+    Has(File.ReadAllText(Path.Combine(output, w.Store.Load().Groups[0].Link, "book.json")), "A spy.");
+    Equal(0, w.Store.Load().Groups[0].Pending.Count);
+});
+
+Check("The player preview is exactly what gets published", w =>
+{
+    var p = w.Publisher(out var output);
+    Equal(null, p.PreviewBook("later-on", false));
+    Equal(null, p.PreviewBook("no-such-group", true));
+    var next = Publisher.ToJson(p.PreviewBook("later-on", true)!.Value.Book);
+    p.Publish();
+    var link = w.Store.Load().Groups.Single(g => g.Id == "later-on").Link;
+    Equal(File.ReadAllText(Path.Combine(output, link, "book.json")), next);
+    Equal(next, Publisher.ToJson(p.PreviewBook("later-on", false)!.Value.Book));
+});
+
+Check("Lists typed into scenes become beats, and the scenes are left alone", w =>
+{
+    File.Delete(Path.Combine(w.Root, "beats.json"));
+    var scene = w.Get("scene/arrival").Serialize().Replace("type: \"scene\"", "type: \"scene\"\nreveals: [\"Tidebound\", \"Captain Vey#doppelganger\", \"Nobody\"]");
+    w.File("articles/scene/arrival.md", scene);
+    var beat = w.Store.Load().Beats.Single();
+    Equal("Arrival|scene/arrival|term/tidebound,person/captain-vey#doppelganger", $"{beat.Name}|{beat.Place}|{Items(beat)}");
+    w.Store.Reach("later-on", beat.Id, DateTimeOffset.UtcNow);
+    w.Store.AddBeat("Another", null, null, []); // the first change writes beats.json
+    Equal("Arrival,Another", string.Join(",", w.Store.Load().Beats.Select(b => b.Name)));
+    True(Beats.Views(w.Store.Load())[0].Progress.Single(p => p.Group == "later-on").When is not null, "still reached");
+    Equal(scene, File.ReadAllText(Path.Combine(w.Root, "articles/scene/arrival.md")));
+});
+
+Check("Beats can be added, edited, moved and deleted", w =>
+{
+    var id = w.Store.AddBeat(" The bell rings ", "place/saltmere", " ", [new("place/saltmere", null, 0), new("person/captain-vey", "loyalty")]);
+    var b = w.Store.Load().Beats[^1];
+    Equal("The bell rings||place/saltmere#cellar,person/captain-vey#loyalty", $"{b.Name}|{b.Note}|{Items(b)}");
+    w.Store.MoveBeat(id, 0);
+    Equal(id, w.Store.Load().Beats[0].Id);
+    w.Store.MoveBeat(id, 99);
+    Equal(id, w.Store.Load().Beats[^1].Id);
+    w.Store.UpdateBeat(id, "Renamed", null, "First\r\nsecond", []);
+    Equal("Renamed||First\nsecond|0", string.Join("|", w.Store.Load().Beats[^1] is var u ? new[] { u.Name, u.Place, u.Note, u.Reveals.Count.ToString() } : []));
+    Throws<InvalidEditException>(() => w.Store.AddBeat(" ", null, null, []));
+    Throws<InvalidEditException>(() => w.Store.AddBeat("x", "place/nowhere", null, []));
+    Throws<KeyNotFoundException>(() => w.Store.UpdateBeat("b-none", "x", null, null, []));
+    w.Store.Reach("later-on", id, DateTimeOffset.UtcNow);
+    w.Store.DeleteBeat(id);
+    True(w.Store.Load().Beats.All(x => x.Id != id) && w.Store.Load().Groups.All(g => g.Reached.Count == 0), "gone everywhere");
+});
+
+Check("Each group has its own place in the story", w =>
+{
+    var t = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    BeatProgress At(string beat, string group) => Beats.Views(w.Store.Load()).Single(b => b.Id == beat).Progress.Single(p => p.Group == group);
+    Equal(0, At("b-harbor", "new-group").Left);
+    Equal(1, At("b-slip", "new-group").Left);
+    Equal(0, At("b-slip", "later-on").Left);
+    w.Store.Reach("new-group", "b-slip", t); // out of order is fine
+    w.Store.Reach("new-group", "b-harbor", t.AddDays(1));
+    True(At("b-harbor", "new-group").Here && !At("b-slip", "new-group").Here, "here is the last one reached");
+    w.Store.Reach("new-group", "b-slip", t.AddDays(2));
+    Equal(t, At("b-slip", "new-group").When); // reaching it again keeps the date
+    True(At("b-harbor", "later-on").When is null, "other groups are not affected");
+    w.Store.Unreach("new-group", "b-harbor");
+    True(At("b-slip", "new-group").Here, "back to the one before");
+    File.Delete(Path.Combine(w.Root, "articles/person/captain-vey.md"));
+    var gone = Beats.Views(w.Store.Load()).Single(b => b.Id == "b-slip");
+    True(gone.Reveals[0].Missing && gone.Progress[0].Left == 0, "a deleted article is reported, not counted");
+});
+
+Check("Players never get beats, their notes or anyone's progress", w =>
+{
+    var p = w.Publisher(out var output);
+    w.Store.Reach("later-on", "b-slip", DateTimeOffset.UtcNow);
+    p.Publish();
+    new Revealer(w.Store, p).Reveal("new-group", [new("person/captain-vey")]);
+    foreach (var f in Directory.EnumerateFiles(output, "*", SearchOption.AllDirectories).Concat(Directory.EnumerateFiles(Path.Combine(w.Root, ".published"), "*", SearchOption.AllDirectories)))
+        foreach (var s in new[] { "slips up", "comes ashore", "b-slip", "forgetting something", "\"beats\"", "reached" }) Lacks(File.ReadAllText(f), s);
+    Has(System.Text.Json.JsonSerializer.Serialize(w.Book("dm").Item2), "comes ashore");
+});
+
+Check("Recent items are newest first", w =>
+{
+    var id = w.Store.AddGroup("Fridays");
+    var t = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    w.Store.Learn(id, [new("term/tidebound")], t);
+    w.Store.Learn(id, [Vey(), Vey("doppelganger")], t.AddDays(1));
+    var recent = w.Book(id).Item2.Recent;
+    Equal("Captain Vey,Tidebound", string.Join(",", recent.Select(x => x.Name)));
+    Has(recent[0].Blocks[0].Text, "real Vey is dead");
+});
+
+Check("Groups can be added, renamed and removed, and links replaced", w =>
+{
+    var id = w.Store.AddGroup("Tuesday Night");
+    Equal("tuesday-night", id);
+    Throws<InvalidEditException>(() => w.Store.AddGroup("tuesday night")); Throws<InvalidEditException>(() => w.Store.AddGroup("DM"));
+    Equal(1, w.Book(id).Item2.Chapters.Sum(c => c.Items.Count)); // only what everyone knows
+    var link = w.Store.Load().Groups.First(g => g.Id == id).Link;
+    w.Store.ReplaceLink(id); w.Store.RenameGroup(id, "Wednesday");
+    var g = w.Store.Load().Groups.First(g => g.Id == id);
+    True(g.Link != link && g.Name == "Wednesday", "changed");
+    w.Store.DeleteGroup(id); True(w.Store.Load().Groups.All(g => g.Id != id), "gone");
+});
+
+Check("The spec lists every source file", _ =>
+{
+    var spec = File.ReadAllText(Path.Combine(repo, "docs/SPEC.md"));
+    var files = new[] { "src/Genesis.Core", "src/Genesis.Api", "src/Genesis.Web/src", "src/Genesis.Web/src/lib" }
+        .SelectMany(d => Directory.EnumerateFiles(Path.Combine(repo, d))).Select(f => Path.GetFileName(f)!).Where(f => Path.GetExtension(f) is ".cs" or ".svelte" or ".ts" or ".css");
+    Equal("", string.Join(", ", files.Where(f => !spec.Contains($"`{f}`"))), "Add these to section 3:");
+});
+
+if (Directory.Exists(real))
+{
+    Check("Your world: reading and saving changes nothing", _ =>
+    {
+        foreach (var f in Directory.EnumerateFiles(Path.Combine(real, "articles"), "*.md", SearchOption.AllDirectories))
+        {
+            var text = File.ReadAllText(f).ReplaceLineEndings("\n");
+            Equal(Article.Parse("x", text).Body, Article.Parse("x", Article.Parse("x", text).Serialize()).Body, Path.GetFileName(f));
+        }
+    });
+
+    Check("Your world: nothing from it is in the code, docs or tests", _ =>
+    {
+        var world = new WorldStore(real).Load();
+        var sample = new WorldStore(source).Load();
+        // One-word names like "Humans" are too common to look for, unless the name itself is a secret.
+        var names = world.Articles.SelectMany(a => a.Aliases.Prepend(a.Name).Where(n => a.SecretName || n.Contains(' '))).Append(world.Title)
+            .Where(n => n.Length > 4 && sample.Find(n) is null && n != sample.Title).Distinct().ToList();
+        var skip = new[] { "world", "publish", "bin", "obj", "node_modules", "wwwroot", "player", ".git", ".vs" };
+        var found = Files(new DirectoryInfo(repo), skip).Where(f => f.Length < 2_000_000 && f.Extension is ".cs" or ".md" or ".ts" or ".js" or ".svelte" or ".css" or ".html" or ".json" or ".py" or ".txt" or ".cmd" or ".svg")
+            .SelectMany(f => { var t = File.ReadAllText(f.FullName); return names.Where(n => t.Contains(n, StringComparison.OrdinalIgnoreCase)).Select(n => $"{Path.GetRelativePath(repo, f.FullName)}: {n}"); }).ToList();
+        Equal("", string.Join("; ", found));
+    });
+}
+
+Console.WriteLine(failed == 0 ? "\nAll checks passed." : $"\n{failed} failed.");
+return failed == 0 ? 0 : 1;
+
+void Check(string name, Action<TestWorld> test)
+{
+    using var w = new TestWorld(source);
+    try { test(w); Console.WriteLine($"  ok    {name}"); }
+    catch (Exception e) { failed++; Console.WriteLine($"  FAIL  {name}\n        {e.GetType().Name}: {e.Message}"); }
+}
+
+static string Items(Beat b) => string.Join(",", b.Reveals.Select(i => i.Article + (i.Part is null ? "" : "#" + i.Part)));
+static void Equal<T>(T expected, T actual, string what = "") { if (!Equals(expected, actual)) throw new($"{what} expected <{expected}> but got <{actual}>"); }
+static void True(bool ok, string what) { if (!ok) throw new("not true: " + what); }
+static void Has(string text, string part) { if (!text.Contains(part, StringComparison.OrdinalIgnoreCase)) throw new($"missing \"{part}\" in: {text}"); }
+static void Lacks(string text, string part) { if (text.Contains(part, StringComparison.OrdinalIgnoreCase)) throw new($"found \"{part}\""); }
+static void Throws<T>(Action a) where T : Exception { try { a(); } catch (T) { return; } throw new($"no {typeof(T).Name}"); }
+
+static IEnumerable<FileInfo> Files(DirectoryInfo d, string[] skip) =>
+    d.EnumerateFiles().Concat(d.EnumerateDirectories().Where(x => !skip.Contains(x.Name)).SelectMany(x => Files(x, skip)));
+
+static string FindRepo()
+{
+    for (var d = new DirectoryInfo(AppContext.BaseDirectory); d is not null; d = d.Parent)
+        if (Directory.Exists(Path.Combine(d.FullName, "sample-world"))) return d.FullName;
+    throw new DirectoryNotFoundException("sample-world");
+}
+
+internal sealed class TestWorld : IDisposable
+{
+    public TestWorld(string source)
+    {
+        foreach (var f in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
+        {
+            var to = Path.Combine(Root, Path.GetRelativePath(source, f));
+            Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+            System.IO.File.Copy(f, to);
+        }
+        Store = new WorldStore(Root);
+    }
+
+    public string Root { get; } = Path.Combine(Path.GetTempPath(), "genesis-" + Guid.NewGuid().ToString("n"));
+    public WorldStore Store { get; }
+
+    public void Dispose() => Directory.Delete(Root, true);
+
+    public Publisher Publisher(out string output)
+    {
+        File("player/player.html", "<script src=\"./assets/player.js\"></script>");
+        File("player/assets/player.js", "app");
+        output = Path.Combine(Root, "publish");
+        return new(Store, Path.Combine(Root, "player"), output);
+    }
+
+    public void File(string path, string text)
+    {
+        var full = Path.Combine(Root, path);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        System.IO.File.WriteAllText(full, text);
+    }
+
+    public Article Get(string id) => Store.Load().ById(id)!;
+
+    public (World, Book) Book(string reader)
+    {
+        var world = Store.Load();
+        return (world, BookBuilder.Build(world, world.Readers.FirstOrDefault(r => r.Id == reader) ?? Reader.Dm));
+    }
+
+    /// <summary>Everything this reader is sent, as the browser would receive it.</summary>
+    public string Text(string reader) => System.Text.Json.JsonSerializer.Serialize(Book(reader).Item2.Chapters);
+
+    /// <summary>The same to-do in every kind of place.</summary>
+    public void TodoFixture()
+    {
+        Fixture();
+        string Page(string name, string type, string body) => $"---\nname: \"{name}\"\ntype: \"{type}\"\nvisibility: \"dm\"\n---\n\n{body}\n";
+        File("articles/place/town.md", Page("Town", "place", "The town is run by {todo: Mayor}, a friend of [[Rook|the Spy]].\n\n:::dm #one\n**{todo:  Mayor }** is guilty.\n:::\n\n{todo: Say more}"));
+        File("articles/person/rook.md", Page("Rook", "person", "Rook watches. {dm: She fears {todo: Mayor} most.}\n\n{todo: Rook's tell} {todo: mayor}"));
+        File("articles/person/stray.md", Page("Stray", "person", "{todo: Lost}"));
+        File("chapters/one.md", "---\nname: \"One\"\ntype: \"chapter\"\nvisibility: \"dm\"\n---\n\n# Intro\n\nMeet {todo: Mayor}.\n\n# Outro\n\nGoodbye, {todo: Mayor}.\n");
+        File("outline.txt", "# One\nTown\n  Rook\nHidden Order\n");
+    }
+
+    /// <summary>Replaces the world with a tiny one that has one of every kind of hiding place.</summary>
+    public void Fixture()
+    {
+        foreach (var d in new[] { "articles", "chapters" }) if (Directory.Exists(Path.Combine(Root, d))) Directory.Delete(Path.Combine(Root, d), true);
+        File("articles/place/town.md", "---\nname: \"Town\"\ntype: \"place\"\nvisibility: \"dm\"\n---\n\nPublic words. Ada meets [[Rook]]. {dm: Whispered} {todo: Name me} {check insight 17}\n\n![[vault.png]]\n\n:::dm #one\nLearned secret\n:::\n\n:::dm #two\nOther secret\n:::\n\n:::hook\nMaybe later\n:::\n");
+        File("articles/person/rook.md", "---\nname: \"Rook\"\ntype: \"person\"\nvisibility: \"dm\"\n---\n\nA spy.\n");
+        File("articles/faction/order.md", "---\nname: \"Hidden Order\"\ntype: \"faction\"\nvisibility: \"dm\"\nsecret_name: true\n---\n\nThe villains.\n");
+        File("outline.txt", "# One\nTown\n  Rook\nHidden Order\n");
+        File("groups.json", """[{"id":"tuesday","name":"Tuesday","articles":["place/town"],"parts":["place/town#one"]},{"id":"sunday","name":"Sunday","articles":["place/town"],"parts":[]},{"id":"nobody","name":"Nobody","articles":[],"parts":[]}]""");
+    }
+}

@@ -1,0 +1,25 @@
+<script lang="ts">
+  import type { Block } from './api'
+  import { render, renderInline, renderRunIn } from './markdown'
+
+  let { blocks, runIn = '', reveal }: { blocks: Block[]; runIn?: string; /** For the DM: reveal one DM-only block. */ reveal?: (index: number) => void } = $props()
+  const labels = { dm: 'DM only', hook: 'Possible plot' } as const
+</script>
+
+{#each blocks as b, i (i)}
+  {#if b.kind === 'stats'}
+    <dl>
+      {#each b.rows ?? [] as r (r.label)}<div><dt>{r.label}</dt><dd>{@html renderInline(r.value)}</dd></div>{/each}
+    </dl>
+  {:else if b.kind === 'dm' || b.kind === 'hook'}
+    <aside class={b.kind}>
+      <div class="lab"><b>{labels[b.kind]}</b>{#if b.knownBy?.length}<span>Known by {b.knownBy.join(', ')}</span>{/if}
+        {#if reveal && b.index != null}<button type="button" onclick={() => reveal(b.index!)}>Reveal</button>{/if}</div>
+      {@html render(b.text)}
+    </aside>
+  {:else if b.kind === 'read-aloud'}
+    <blockquote>{@html render(b.text)}</blockquote>
+  {:else}
+    {@html i === 0 && runIn ? renderRunIn(b.text, runIn) : render(b.text)}
+  {/if}
+{/each}

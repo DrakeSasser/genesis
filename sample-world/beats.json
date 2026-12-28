@@ -1,0 +1,20 @@
+[
+  {
+    "id": "b-harbor",
+    "name": "The party comes ashore",
+    "place": "scene/arrival",
+    "reveals": [
+      { "article": "place/saltmere" },
+      { "article": "place/the-gull-and-anchor" },
+      { "article": "term/tidebound" }
+    ]
+  },
+  {
+    "id": "b-slip",
+    "name": "The Captain slips up",
+    "note": "Any time they catch him forgetting something the real one would know.",
+    "reveals": [
+      { "article": "person/captain-vey", "part": "doppelganger" }
+    ]
+  }
+]

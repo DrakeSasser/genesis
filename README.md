@@ -1,0 +1,96 @@
+# Genesis
+
+A world-building app for D&D. You write small articles; Genesis compiles them into one book, filtered for the DM or for each group of players.
+
+## Run it
+
+Double-click `start.cmd`. It opens http://localhost:5210. Close the window to stop.
+
+Needs the .NET 10 SDK. Node 22.12 or newer is only needed the first time after a fresh clone, or when the front end changes.
+
+| Command | What it does |
+|---|---|
+| `start.cmd` | Builds what is missing, then runs the app |
+| `build-web.cmd` | Rebuilds the front end after changing it |
+| `connect-cloudflare.cmd` | Turns on live updates for players. Run once |
+| `test.cmd` | Runs the checks on the sample world, and looks for names from your world in the code |
+
+To work on the front end with live reload: run `start.cmd`, then `npm run dev` in `src/Genesis.Web`.
+
+## Folders
+
+| Folder | Contents |
+|---|---|
+| `world/` | Your world. Plain files, and the only copy. **Never committed here** |
+| `sample-world/` | A tiny invented world for new clones, examples and tests |
+| `publish/` | The player site, remade each time you publish. Never committed here |
+| `src/Genesis.Core` | Reading articles, filtering, assembling the book, saving |
+| `src/Genesis.Api` | The local web server |
+| `src/Genesis.Web` | The book and editor (Svelte) |
+| `tests/` | Checks for the rules that protect secrets and text |
+| `docs/SPEC.md` | The design |
+| `tools/` | The World Anvil converter |
+
+## The world folder
+
+| File | Contents |
+|---|---|
+| `articles/<type>/<name>.md` | One article each |
+| `outline.txt` | The order of the book |
+| `chapters/<chapter>.md` | A chapter's optional intro and outro |
+| `groups.json` | Each player group, the articles it knows and the DM-only parts it has learned |
+| `beats.json` | The story beats, in order |
+| `images/` | Pictures. `cover.svg` is for everyone, `cover-dm.svg` for the DM |
+
+If you draw a new cover, use `#f7c843` for the sky, `#2b2838` for the ground and `#fff` for the city, and the Display settings will recolor it.
+
+You can edit these in any editor while Genesis is running. If you also have the same article open in Genesis, it refuses to overwrite the newer version.
+
+## To-dos
+
+While editing, wrap a gap in `{todo: name the innkeeper}` (the **To-do** button does this). It shows highlighted in the book, players never see it, and **To-dos** lists them all.
+
+Click a to-do to fill it in. If exactly the same one appears elsewhere, you can fill in those places at the same time. The same offer appears when you replace one while editing an article. To link several places on purpose, give them the same words.
+
+## Source control
+
+This repo holds the app only. `.gitignore` keeps `world/` and `publish/` out. Run `test.cmd` before pushing: one check fails if a name from your world has slipped into the code or docs.
+
+`world/` is the only copy of your writing, so back it up. The simplest way is its own **private** repo:
+
+```
+cd world
+git init
+git add .
+git commit -m "My world"
+```
+
+Then create a private repository on GitHub and push to it. The two repos don't know about each other. On another computer, clone the app, then clone your world into a folder named `world` inside it.
+
+## Who can see an article
+
+A new article is hidden until you say otherwise. Tick **All players** or single groups when you create it, or later when editing. They get it when you next publish. DM-only parts stay hidden either way.
+
+To check, open **QA** and choose **Enable player view**. It shows the real player page for any group, as it is now or as it will be after you publish.
+
+## Players
+
+**Set up once:** run `connect-cloudflare.cmd`. It signs you in to Cloudflare, names the site, and saves that name in `world/site.json`. It needs Node 22.19 or newer. After that, Genesis sends changes by itself.
+
+1. Open **Players**, add your groups, and click **Publish** for the first time.
+2. Send each group its link. Links stay the same until you replace them.
+3. While you play, click **Reveal** on any article or DM-only block. You see the exact text first, and open player pages pick it up within about half a minute.
+
+**Reveal and Publish are different on purpose.** A reveal sends only that article, even if you have unfinished edits elsewhere. Publish sends everything you have edited. Genesis remembers what was last published in `world/.published`.
+
+**Story beats** is a page for planning this. Each beat is a moment when the party learns something, with a list of what it reveals. When a group gets there, choose **Mark reached** and you can reveal it all in one step. Each group's progress is kept separately.
+
+The site holds only what each group has learned. DM text is removed before the files are written, not hidden in the page. A link isn't a password: anyone who has it can read that group's version.
+
+**Without Cloudflare:** Publish still makes the `publish` folder, which you can upload to any web host as plain files.
+
+## Not built yet
+
+Rules lookup, the DM's version on a phone, party notes, and the block types in the spec beyond DM only, possible plot and read aloud.
+
+The app only answers on this computer. It has no login, so don't expose it to a network.

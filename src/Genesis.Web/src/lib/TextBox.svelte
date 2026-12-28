@@ -1,0 +1,90 @@
+<script lang="ts">
+  import { norm } from './markdown'
+
+  let { value = $bindable(), names, label, rows = 12 }: { value: string; names: string[]; label: string; rows?: number } = $props()
+  let box: HTMLTextAreaElement
+  let hits = $state<string[]>([])
+  let at = $state(0)
+
+  // execCommand is old, but it is the only way to change a textarea and keep Ctrl+Z working.
+  function put(start: number, end: number, text: string, selectFrom?: number, selectTo?: number) {
+    box.focus()
+    box.setSelectionRange(start, end)
+    if (!document.execCommand('insertText', false, text)) {
+      box.setRangeText(text, start, end, 'end')
+      value = box.value
+    }
+    if (selectFrom !== undefined) box.setSelectionRange(selectFrom, selectTo ?? selectFrom)
+  }
+
+  /** Puts the selected words in a block of their own, splitting the paragraph if needed. */
+  export function block(kind: 'dm' | 'hook' | 'read-aloud') {
+    let [s, e] = [box.selectionStart, box.selectionEnd]
+    while (s < e && /\s/.test(value[s])) s++
+    while (e > s && /\s/.test(value[e - 1])) e--
+    const text = value.slice(s, e)
+    let from = s, to = e
+    while (from > 0 && /\s/.test(value[from - 1])) from--
+    while (to < value.length && /\s/.test(value[to])) to++
+    const open = (from ? '\n\n' : '') + `:::${kind}\n`
+    put(from, to, `${open}${text}\n:::${to < value.length ? '\n\n' : '\n'}`, from + open.length, from + open.length + text.length)
+  }
+
+  /** Removes the ::: lines around the cursor, so the text is no longer in a block. */
+  export function unblock() {
+    const lines = value.split('\n')
+    const line = value.slice(0, box.selectionStart).split('\n').length - 1
+    let a = line
+    while (a >= 0 && !/^\s*:::/.test(lines[a])) a--
+    if (a >= 0 && /^\s*:::\s*$/.test(lines[a]) && a === line) { a--; while (a >= 0 && !/^\s*:::/.test(lines[a])) a-- }
+    if (a < 0 || /^\s*:::\s*$/.test(lines[a])) return false
+    let z = a + 1
+    while (z < lines.length && !/^\s*:::\s*$/.test(lines[z])) z++
+    const start = lines.slice(0, a).join('\n').length + (a ? 1 : 0)
+    const end = lines.slice(0, z + 1).join('\n').length
+    const inner = lines.slice(a + 1, z).join('\n')
+    put(start, end, inner, start, start + inner.length)
+    return true
+  }
+
+  export function mark(before: string, after: string) {
+    const [s, e] = [box.selectionStart, box.selectionEnd]
+    const text = value.slice(s, e)
+    put(s, e, before + text + after, s + before.length, s + before.length + text.length)
+    suggest()
+  }
+
+  function suggest() {
+    const m = /\[\[([^\]|\n]*)$/.exec(value.slice(0, box.selectionStart))
+    const q = m ? norm(m[1]) : ''
+    hits = m ? names.filter((n) => norm(n).includes(q)).sort((a, b) => Number(!norm(a).startsWith(q)) - Number(!norm(b).startsWith(q))).slice(0, 7) : []
+    at = 0
+  }
+
+  function choose(name: string) {
+    const start = value.slice(0, box.selectionStart).lastIndexOf('[[') + 2
+    const closed = value.startsWith(']]', box.selectionEnd)
+    put(start, box.selectionEnd, name + (closed ? '' : ']]'))
+    if (closed) box.setSelectionRange(box.selectionStart + 2, box.selectionStart + 2)
+    hits = []
+  }
+
+  function key(e: KeyboardEvent) {
+    if (!hits.length) return
+    if (e.key === 'ArrowDown') at = (at + 1) % hits.length
+    else if (e.key === 'ArrowUp') at = (at + hits.length - 1) % hits.length
+    else if (e.key === 'Enter' || e.key === 'Tab') choose(hits[at])
+    else if (e.key === 'Escape') { hits = []; e.stopPropagation() }
+    else return
+    e.preventDefault()
+  }
+</script>
+
+<div class="box">
+  <textarea bind:this={box} bind:value {rows} aria-label={label} spellcheck="true" oninput={suggest} onkeydown={key} onblur={() => setTimeout(() => (hits = []), 150)}></textarea>
+  {#if hits.length}
+    <ul class="suggest" aria-label="Articles to link">
+      {#each hits as h, i (h)}<li><button type="button" class={{ on: i === at }} onmousedown={(e) => { e.preventDefault(); choose(h) }}>{h}</button></li>{/each}
+    </ul>
+  {/if}
+</div>

@@ -1,0 +1,205 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+
+namespace Genesis.Core;
+
+/// <summary>What publishing would change for one group. Gaps are articles with a to-do
+/// cut out of text players can see. Blocked lists reasons it can't go out yet.</summary>
+public sealed record GroupPreview(string Id, string Name, string Link, int Articles, bool Published,
+    IReadOnlyList<string> Added, IReadOnlyList<string> Changed, IReadOnlyList<string> Removed, IReadOnlyList<string> Gaps, IReadOnlyList<string> Blocked);
+
+/// <summary>
+/// Writes the player site: plain files, one folder per group, holding only what that group may read.
+/// The whole folder goes to a web host. Nothing on the site can reach the world folder.
+/// </summary>
+public sealed partial class Publisher(WorldStore store, string playerApp, string output)
+{
+    private const string Marker = ".genesis-site";
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
+    private static readonly UTF8Encoding Utf8 = new(false);
+
+    private readonly Lock _lock = new();
+
+    public string Output => output;
+
+    public List<GroupPreview> Preview()
+    {
+        store.EnsureLinks();
+        var world = store.Load();
+        return [.. world.Groups.Select(g => Compare(world, g, PlayerBook(world, g)))];
+    }
+
+    /// <summary>Publishes the world as it is now. Reveals after this build on what was published here.</summary>
+    public List<GroupPreview> Publish()
+    {
+        CheckFolder();
+        store.EnsureLinks();
+        var world = store.Load();
+        CheckLeaks(world.Groups.Select(g => (g, PlayerBook(world, g))));
+        store.TakeSnapshot();
+        store.ReleasePending();
+        WriteSite();
+        return Preview();
+    }
+
+    /// <summary>
+    /// The book one group's players have now, or would have after publishing. Null if there isn't one.
+    /// Built by the same code as the real files, so what the DM checks is what players get.
+    /// </summary>
+    public (Book Book, string Images)? PreviewBook(string groupId, bool afterPublish)
+    {
+        if (!afterPublish && !store.HasSnapshot) return null;
+        var now = store.Load();
+        var source = afterPublish ? store : store.Snapshot;
+        var world = afterPublish ? now : source.Load().With([.. now.Groups.Select(g => g.Live)]);
+        return world.Groups.FirstOrDefault(g => g.Id == groupId) is { } group ? (PlayerBook(world, group), source.ImagesDir) : null;
+    }
+
+    /// <summary>The player page, for a page with its assets at the given address.</summary>
+    public string PlayerPage(string assets) => File.ReadAllText(Path.Combine(playerApp, "player.html")).Replace("./assets/", assets);
+
+    public static string ToJson(Book book) => JsonSerializer.Serialize(book, Json);
+
+    private void CheckFolder()
+    {
+        if (!File.Exists(Path.Combine(playerApp, "player.html"))) throw new InvalidEditException("The player page isn't built yet. Run build-web.cmd first.");
+        if (Directory.Exists(output) && Directory.EnumerateFileSystemEntries(output).Any() && !File.Exists(Path.Combine(output, Marker)))
+            throw new InvalidEditException($"{output} has other files in it, so nothing was written.");
+    }
+
+    // One group with a leak stops everything, so a problem is never half published.
+    private static void CheckLeaks(IEnumerable<(Reader Group, Book Book)> groups)
+    {
+        foreach (var (group, book) in groups)
+            if (book.Problems.Count > 0) throw new InvalidEditException($"Nothing was sent. {group.Name}: {string.Join("; ", book.Problems)}");
+    }
+
+    /// <summary>Rebuilds the site folder from the last published text and what each group knows now.</summary>
+    public void WriteSite()
+    {
+        lock (_lock) WriteSiteLocked();
+    }
+
+    /// <summary>Copies the finished site, so it can be uploaded while the next one is being written.</summary>
+    public void CopySite(string to)
+    {
+        lock (_lock)
+        {
+            if (Directory.Exists(to)) Directory.Delete(to, true);
+            foreach (var f in Directory.EnumerateFiles(output, "*", SearchOption.AllDirectories).Where(f => Path.GetFileName(f) != Marker))
+            {
+                var target = Path.Combine(to, Path.GetRelativePath(output, f));
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                File.Copy(f, target);
+            }
+        }
+    }
+
+    private void WriteSiteLocked()
+    {
+        CheckFolder();
+        store.EnsureLinks();
+        var source = store.Snapshot;
+        var world = source.Load().With([.. store.Load().Groups.Select(g => g.Live)]);
+        var groups = world.Groups.Select(g => (Group: g, Book: PlayerBook(world, g))).ToList();
+        CheckLeaks(groups);
+
+        if (Directory.Exists(output)) foreach (var d in Directory.EnumerateDirectories(output)) Directory.Delete(d, true);
+        Directory.CreateDirectory(output);
+        Write(Marker, "Made by Genesis. Everything here is replaced each time you publish.\n");
+        Write("index.html", Page("Nothing to see here."));
+        Write("404.html", Page("This page doesn't exist. Ask your DM for the right link."));
+        Write("robots.txt", "User-agent: *\nDisallow: /\n");
+        Write("_headers", "/*\n  X-Robots-Tag: noindex, nofollow\n  Referrer-Policy: no-referrer\n  X-Content-Type-Options: nosniff\n" +
+            "  Content-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'\n");
+        foreach (var f in Directory.EnumerateFiles(Path.Combine(playerApp, "assets"))) Copy(f, Path.Combine("assets", Path.GetFileName(f)));
+
+        var html = PlayerPage("../assets/");
+        foreach (var (group, book) in groups)
+        {
+            Write(Path.Combine(group.Link, "index.html"), html);
+            Write(Path.Combine(group.Link, "book.json"), ToJson(book));
+            if (book.Cover is not null) Copy(Path.Combine(source.ImagesDir, book.Cover), Path.Combine(group.Link, book.Cover));
+        }
+    }
+
+    /// <summary>
+    /// A group's book with everything that only matters to the DM taken off: other groups' names, word counts
+    /// (which include hidden text) and file ids (which can keep an article's old name).
+    /// </summary>
+    private static Book PlayerBook(World world, Reader group)
+    {
+        var book = BookBuilder.Build(world, group);
+        var anchors = new Dictionary<string, string>();
+        var used = new HashSet<string>();
+        foreach (var i in book.Chapters.SelectMany(c => c.Items))
+        {
+            var name = World.Slug(i.Name) is { Length: > 0 } s ? s : "entry";
+            var anchor = "a-" + name;
+            for (var n = 2; !used.Add(anchor); n++) anchor = $"a-{name}-{n}";
+            anchors[i.Anchor] = anchor;
+        }
+        string Links(string t) => AnchorPattern().Replace(t, m => $"](#{anchors.GetValueOrDefault(m.Groups[1].Value, "top")})");
+        List<BookBlock> Fix(IReadOnlyList<BookBlock> blocks) => [.. blocks.Select(b => b with { Text = Links(b.Text), Rows = b.Rows?.Select(r => r with { Value = Links(r.Value) }).ToList() })];
+        var chapters = book.Chapters.Select(c => c with
+        {
+            Intro = Fix(c.Intro),
+            Outro = Fix(c.Outro),
+            Items = [.. c.Items.Select(i => i with
+            {
+                Id = null, Anchor = anchors[i.Anchor], Words = 0, KnownBy = [], Blocks = Fix(i.Blocks),
+                Facts = [.. i.Facts.Select(f => f with { Value = Links(f.Value) })],
+            })],
+        }).ToList();
+        var recent = book.Recent.Select(x => x with { Anchor = anchors[x.Anchor], Blocks = Fix(x.Blocks) }).ToList();
+        return book with { Reader = "player", Readers = [], Chapters = chapters, Unplaced = [], Recent = recent }; // Problems stay, and stop the publish
+    }
+
+    private GroupPreview Compare(World world, Reader group, Book book)
+    {
+        var path = Path.Combine(output, group.Link, "book.json");
+        var before = File.Exists(path) ? JsonSerializer.Deserialize<Book>(File.ReadAllText(path), Json) : null;
+        var (old, now) = (Texts(before), Texts(book));
+        return new(group.Id, group.Name, group.Link, book.Chapters.Sum(c => c.Items.Count(i => !i.IsGroup)), before is not null,
+            [.. now.Keys.Where(k => !old.ContainsKey(k))], [.. now.Keys.Where(k => old.TryGetValue(k, out var t) && t != now[k])],
+            [.. old.Keys.Where(k => !now.ContainsKey(k))],
+            [.. world.Articles.Where(a => group.Knows(a) && ReadingFilter.HasGap(group, a)).Select(a => a.Name)], book.Problems);
+    }
+
+    private static Dictionary<string, string> Texts(Book? book)
+    {
+        var result = new Dictionary<string, string>();
+        foreach (var c in book?.Chapters ?? [])
+        {
+            if (c.Intro.Count > 0) result[$"{c.Title} (intro)"] = JsonSerializer.Serialize(c.Intro);
+            if (c.Outro.Count > 0) result[$"{c.Title} (outro)"] = JsonSerializer.Serialize(c.Outro);
+            foreach (var i in c.Items.Where(i => !i.IsGroup)) result[i.Name] = JsonSerializer.Serialize((object[])[i.Facts, i.Blocks]);
+        }
+        return result;
+    }
+
+    private void Write(string path, string text)
+    {
+        var full = Path.Combine(output, path);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        File.WriteAllText(full, text, Utf8);
+    }
+
+    private void Copy(string from, string to)
+    {
+        var full = Path.Combine(output, to);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        File.Copy(from, full, true);
+    }
+
+    private static string Page(string text) =>
+        $"<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>Not here</title><body style=\"font:18px system-ui;margin:20vh auto;max-width:30ch;text-align:center\">{text}</body></html>\n";
+
+    /// <summary>A link nobody can guess: 100 random bits, in letters and digits that can't be mistaken for each other.</summary>
+    public static string NewLink() => string.Concat(RandomNumberGenerator.GetItems<char>("abcdefghjkmnpqrstuvwxyz23456789", 20));
+
+    [GeneratedRegex(@"\]\(#([^)]+)\)")] private static partial Regex AnchorPattern();
+}

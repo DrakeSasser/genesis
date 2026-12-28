@@ -1,0 +1,12 @@
+# Your world and what is made from it. These hold secrets: never commit them here.
+/world/
+/publish/
+
+bin/
+obj/
+.vs/
+*.user
+node_modules/
+src/Genesis.Api/wwwroot/
+src/Genesis.Api/player/
+*.tmp

@@ -1,0 +1,25 @@
+[
+  {
+    "id": "new-group",
+    "name": "New group",
+    "articles": [
+      "place/saltmere",
+      "place/the-gull-and-anchor",
+      "term/tidebound"
+    ],
+    "parts": []
+  },
+  {
+    "id": "later-on",
+    "name": "Later on",
+    "articles": [
+      "place/saltmere",
+      "place/the-gull-and-anchor",
+      "term/tidebound",
+      "person/captain-vey"
+    ],
+    "parts": [
+      "person/captain-vey#doppelganger"
+    ]
+  }
+]

@@ -1,0 +1,178 @@
+using System.Text.RegularExpressions;
+
+namespace Genesis.Core;
+
+/// <param name="Index">For the DM: which DM-only block of the article this is, so it can be revealed.</param>
+public sealed record BookBlock(string Kind, string Text, IReadOnlyList<Fact>? Rows = null, int? Index = null, IReadOnlyList<string>? KnownBy = null);
+public sealed record Fact(string Label, string Value);
+/// <param name="Beats">For the DM: the story beats that happen in this article.</param>
+public sealed record BookItem(string? Id, string Anchor, string Name, int Depth, bool IsGroup, bool RunIn, bool Lead, int Words,
+    IReadOnlyList<string> KnownBy, IReadOnlyList<Fact> Facts, IReadOnlyList<BookBlock> Blocks, IReadOnlyList<NamedId>? Beats = null);
+
+/// <summary>One reveal, newest first on the player's page.</summary>
+public sealed record RecentItem(string Anchor, string Name, DateTimeOffset When, IReadOnlyList<BookBlock> Blocks);
+public sealed record BookChapter(string Slug, int Number, string Title, IReadOnlyList<BookBlock> Intro, IReadOnlyList<BookBlock> Outro, IReadOnlyList<BookItem> Items);
+public sealed record NamedId(string Id, string Name);
+public sealed record Book(string Title, string? Cover, string Reader, IReadOnlyList<NamedId> Readers, IReadOnlyList<BookChapter> Chapters,
+    IReadOnlyList<NamedId> Unplaced, IReadOnlyList<string> Problems, IReadOnlyList<RecentItem> Recent);
+
+/// <summary>Assembles small articles into one book for one reader, smoothing the joins on the way.</summary>
+public static partial class BookBuilder
+{
+    private const int RunInWords = 45;
+
+    public static Book Build(World world, Reader reader)
+    {
+        var readable = world.Articles.Select(a => ReadingFilter.For(reader, a)).OfType<ReadableArticle>().ToDictionary(a => a.Id);
+        var problems = new List<string>();
+        var placed = new HashSet<string>();
+        var chapters = new List<BookChapter>();
+
+        foreach (var chapter in world.Outline)
+        {
+            var listed = chapter.Nodes.Select(n => (Node: n, Article: n.IsGroup ? null : world.Find(n.Title))).ToList();
+            var nodes = new List<(OutlineNode Node, Article? Article)>();
+            foreach (var (node, article) in listed)
+            {
+                if (node.IsGroup) { nodes.Add((node, null)); continue; }
+                if (article is null) { if (reader.IsDm) problems.Add($"The outline lists \"{node.Title}\", but there is no article with that name"); }
+                else if (placed.Add(article.Id)) nodes.Add((node, article));
+                else if (reader.IsDm) problems.Add($"\"{node.Title}\" is in the outline twice, so only the first is used");
+            }
+
+            var keep = nodes.Where((n, i) => n.Node.IsGroup
+                ? nodes.Skip(i + 1).TakeWhile(x => x.Node.Depth > n.Node.Depth).Any(x => x.Article is not null && readable.ContainsKey(x.Article.Id))
+                : n.Article is not null && readable.ContainsKey(n.Article.Id)).ToList();
+            var slug = World.Slug(chapter.Title);
+            var edges = world.Chapter(slug);
+            if (keep.Count == 0 && !reader.IsDm) continue;
+
+            var items = keep.Select((n, i) =>
+            {
+                if (n.Article is null) return new BookItem(null, $"group-{slug}-{World.Slug(n.Node.Title)}", n.Node.Title, n.Node.Depth, true, false, false, 0, [], [], []);
+                var a = readable[n.Article.Id];
+                var leaf = i + 1 == keep.Count || keep[i + 1].Node.Depth <= n.Node.Depth;
+                var blocks = Smooth(a.Blocks, world, readable, reader, a.Id);
+                var lead = a.Id == "overview/introduction";
+                var runIn = leaf && !lead && a.Facts.Count == 0 && (a.Type == "term" || a.WordCount < RunInWords)
+                    && (blocks.Count == 0 || blocks[0].Kind == "text" && !ListOrHeadingPattern().IsMatch(blocks[0].Text));
+                return new BookItem(a.Id, Anchor(a.Id), a.Name, n.Node.Depth, false, runIn, lead, a.WordCount,
+                    reader.IsDm ? [.. world.Groups.Where(g => g.Knows(n.Article)).Select(g => g.Name)] : [],
+                    [.. a.Facts.Select(f => new Fact(f.Label, SmoothText(f.Value, world, readable, reader)))], blocks, reader.IsDm && world.Beats.Where(b => b.Place == n.Article.Id).Select(b => new NamedId(b.Id, b.Name)).ToList() is { Count: > 0 } beats ? beats : null);
+            }).ToList();
+
+            var showEdges = reader.IsDm || edges.Article.KnownToAll;
+            IReadOnlyList<BookBlock> Edge(string text) => showEdges ? Smooth(ReadingFilter.Text(reader, edges.Article.Id, text), world, readable, reader) : [];
+            chapters.Add(new(slug, chapters.Count + 1, chapter.Title, Edge(edges.Intro), Edge(edges.Outro), items));
+        }
+
+        if (reader.IsDm)
+            foreach (var a in world.Articles)
+            {
+                var found = new List<string>();
+                Blocks.Split(a.Body, found);
+                problems.AddRange(found.Select(p => $"{a.Name}: {p}"));
+            }
+        else problems.AddRange(Leaks(world, readable, chapters));
+
+        var unplaced = reader.IsDm ? world.Articles.Where(a => !placed.Contains(a.Id)).Select(a => new NamedId(a.Id, a.Name)).ToList() : [];
+        return new(world.Title, world.Cover(reader), reader.Id, [.. world.Readers.Select(r => new NamedId(r.Id, r.Name))], chapters, unplaced, problems, Recent(world, reader, readable, placed));
+    }
+
+    private const int RecentReveals = 5;
+
+    /// <summary>What a group learned in its last few reveals. An article learned together with one of its secrets is listed once, as the secret.</summary>
+    private static List<RecentItem> Recent(World world, Reader reader, Dictionary<string, ReadableArticle> readable, HashSet<string> placed)
+    {
+        var result = new List<RecentItem>();
+        foreach (var reveal in reader.Learned.GroupBy(l => l.When).OrderByDescending(g => g.Key).Take(RecentReveals))
+            foreach (var l in reveal.Where(l => l.Part is not null || !reveal.Any(o => o.Article == l.Article && o.Part is not null)))
+            {
+                if (!readable.TryGetValue(l.Article, out var a) || !placed.Contains(a.Id)) continue;
+                var blocks = l.Part is null ? a.Blocks.Where(b => b.Kind == BlockKind.Text).Take(1).Select(FirstParagraph)
+                    : reader.Parts.Contains($"{l.Article}#{l.Part}") ? ReadingFilter.Part(reader, world.ById(l.Article)!, l.Part) : [];
+                result.Add(new(Anchor(a.Id), a.Name, l.When, Smooth([.. blocks], world, readable, reader)));
+            }
+        return result;
+    }
+
+    private static Block FirstParagraph(Block b) =>
+        b with { Text = b.Text.Split("\n\n").FirstOrDefault(p => p.Trim().Length > 0 && !ListOrHeadingPattern().IsMatch(p.TrimStart())) ?? "" };
+
+    public static string Anchor(string id) => id.Replace('/', '-');
+
+    /// <summary>Names that are spoilers in themselves, found in text this group can read.</summary>
+    private static IEnumerable<string> Leaks(World world, Dictionary<string, ReadableArticle> readable, List<BookChapter> chapters)
+    {
+        var all = string.Join('\n', chapters.SelectMany(c => c.Intro.Concat(c.Outro).Concat(c.Items.SelectMany(i => i.Blocks)))
+            .SelectMany(b => (b.Rows ?? []).Select(r => $"{r.Label} {r.Value}").Prepend(b.Text)));
+        foreach (var a in world.Articles.Where(a => a.SecretName && !readable.ContainsKey(a.Id)))
+            foreach (var name in a.Aliases.Prepend(a.Name))
+                if (Regex.IsMatch(all, $@"(?<!\w){Regex.Escape(name)}(?!\w)", RegexOptions.IgnoreCase))
+                    yield return $"This group can see the secret name \"{name}\"";
+    }
+
+    private static List<BookBlock> Smooth(IReadOnlyList<Block> blocks, World world, Dictionary<string, ReadableArticle> readable, Reader reader, string? id = null)
+    {
+        var result = new List<BookBlock>();
+        var secrets = 0;
+        foreach (var b in blocks)
+        {
+            var text = SmoothText(b.Text, world, readable, reader);
+            if (b.Kind is BlockKind.Dm or BlockKind.Hook) { text = LabelPattern().Replace(text, ""); if (text.Length > 0) text = char.ToUpperInvariant(text[0]) + text[1..]; }
+            var kind = b.Kind switch { BlockKind.Dm => "dm", BlockKind.Hook => "hook", BlockKind.ReadAloud => "read-aloud", _ => "text" };
+            if (kind == "dm" && id is not null)
+            {
+                var known = b.PartId is null ? [] : world.Groups.Where(g => g.Parts.Contains($"{id}#{b.PartId}")).Select(g => g.Name).ToList();
+                result.Add(new(kind, text, null, secrets++, known));
+                continue;
+            }
+            if (kind != "text") { result.Add(new(kind, text)); continue; }
+            var at = 0;
+            foreach (Match m in StatsPattern().Matches(text))
+            {
+                Add(text[at..m.Index]);
+                result.Add(new("stats", "", [.. m.Value.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Select(l => l.Split(": ", 2)).Select(p => new Fact(p[0], p[1]))]));
+                at = m.Index + m.Length;
+            }
+            Add(text[at..]);
+        }
+        return result;
+
+        void Add(string t) { t = t.Trim(); if (t.Length > 0) result.Add(new("text", t)); }
+    }
+
+    private static string SmoothText(string text, World world, Dictionary<string, ReadableArticle> readable, Reader reader)
+    {
+        text = ImagePattern().Replace(text, m => world.HasImage(m.Groups[1].Value)
+            ? $"![](/api/images/{Uri.EscapeDataString(m.Groups[1].Value)})" : "{gap: Image missing}");
+        text = LinkPattern().Replace(text, m =>
+        {
+            var the = m.Groups[1].Value;
+            var target = m.Groups[2].Value.Trim();
+            var shown = m.Groups[3].Success ? m.Groups[3].Value.Trim() : target;
+            var rule = RulePattern().Match(target);
+            if (rule.Success) return the + (m.Groups[3].Success ? shown : rule.Groups[1].Value.Replace('-', ' '));
+            if (the.Length > 0 && shown.StartsWith("The ")) shown = shown[4..]; // "the The Gull and Anchor"
+            var article = world.Find(target);
+            if (article is null) return the + (reader.IsDm ? $"{{missing: {shown}}}" : shown);
+            return the + (readable.ContainsKey(article.Id) ? $"[{shown}](#{Anchor(article.Id)})" : shown);
+        });
+        text = SpaceBeforePunctuationPattern().Replace(text, "");
+        text = DoubleSpacePattern().Replace(text, " ");
+        text = StrayDotPattern().Replace(text, "$1");
+        return RunOnHeadingPattern().Replace(text, "**$1** "); // a title line its own sentence continues
+    }
+
+    [GeneratedRegex(@"!\[\[(.*?)\]\]")] private static partial Regex ImagePattern();
+    [GeneratedRegex(@"(\b[Tt]he )?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]")] private static partial Regex LinkPattern();
+    [GeneratedRegex(@"^(?:rule|monster|spell|item):([^@]+)(?:@\d+)?$")] private static partial Regex RulePattern();
+    [GeneratedRegex(@"(?<=\S)[ \t]+(?=[,.;)])")] private static partial Regex SpaceBeforePunctuationPattern();
+    [GeneratedRegex(@"(?<=\S) {2,}(?=\S)")] private static partial Regex DoubleSpacePattern();
+    [GeneratedRegex(@"^(\d+\. )\.", RegexOptions.Multiline)] private static partial Regex StrayDotPattern();
+    [GeneratedRegex(@"^# (.+)\n\n(?=[a-z])", RegexOptions.Multiline)] private static partial Regex RunOnHeadingPattern();
+    [GeneratedRegex(@"^\*\*(?:Secret|Potential plot)\s*:?\*\*\s*:?\s*")] private static partial Regex LabelPattern();
+    [GeneratedRegex(@"^(?:[A-Z][\w ]{2,18}: [^\n]{1,40}(?:\n+|\z)){3,}", RegexOptions.Multiline)] private static partial Regex StatsPattern();
+    [GeneratedRegex(@"^(?:#|[-*] |\d+\. |!)")] private static partial Regex ListOrHeadingPattern();
+}

@@ -1,0 +1,65 @@
+import MarkdownIt from 'markdown-it'
+import type { Block, Book } from './api'
+
+// html: false means anything typed as HTML is shown as text, so the output is safe to insert.
+const md = new MarkdownIt({ html: false })
+
+// A "# Line" inside an article is its subtitle. Real headings come from the outline.
+md.renderer.rules.heading_open = (t, i) => (t[i].tag === 'h1' ? '<p class="deck">' : '<h6>')
+md.renderer.rules.heading_close = (t, i) => (t[i].tag === 'h1' ? '</p>' : '</h6>')
+
+const markers = (html: string) =>
+  html
+    .replace(/\{todo:?\s*(.*?)\}/gs, '<mark class="todo" role="button" tabindex="0" aria-description="To-do" data-tip="Fill in this to-do">$1</mark>')
+    .replace(/\{gap: (.*?)\}/g, '<mark>$1</mark>')
+    .replace(/\{missing: (.*?)\}/g, '<button type="button" class="missing" data-tip="No article yet. Click to start one">$1</button>')
+    .replace(/\{check ([a-zA-Z ]+?)\s*(\d+)\}/g, '<b>DC $2 $1 check</b>')
+    .replace(/\{dm:?\s*(.*?)\}/gs, '<span class="dm-inline">$1</span>')
+
+export const render = (text: string) => markers(md.render(text))
+export const renderInline = (text: string) => markers(md.renderInline(text))
+
+/** For short articles: the name leads into the first sentence instead of standing as a heading. */
+export const renderRunIn = (text: string, name: string) =>
+  render(text).replace(/^<p>/, `<p><strong class="rh">${md.utils.escapeHtml(name)}.</strong> `)
+
+/** Lower case, without accents, apostrophes or punctuation, so "vashtal" finds Vash'tal. */
+export const norm = (s: string) =>
+  s.normalize('NFD').replace(/[\u0300-\u036f'’‘]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+
+const plain = (blocks: Block[]) =>
+  blocks
+    .map((b) => (b.rows ? b.rows.map((r) => `${r.label} ${r.value}`).join(', ') : b.text))
+    .join(' ')
+    .replace(/!\[.*?\]\(.*?\)/g, '')
+    .replace(/\[([^\]]*)\]\(#.*?\)/g, '$1')
+    .replace(/\{\w+:?\s*(.*?)\}/gs, '$1')
+    .replace(/[*_#]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+
+export interface Entry { anchor: string; name: string; text: string; n: string; t: string }
+
+export const buildIndex = (book: Book): Entry[] =>
+  book.chapters.flatMap((c) => [
+    ...(['intro', 'outro'] as const).filter((w) => c[w].length).map((w) => entry(`${w}-${c.slug}`, `${c.title}, ${w}`, plain(c[w]))),
+    ...c.items.filter((i) => !i.isGroup).map((i) => entry(i.anchor, i.name, plain([{ kind: 'stats', text: '', rows: i.facts }, ...i.blocks]))),
+  ])
+
+const entry = (anchor: string, name: string, text: string): Entry => ({ anchor, name, text, n: norm(name), t: norm(text) })
+
+export function search(index: Entry[], query: string) {
+  const q = norm(query)
+  if (!q) return []
+  const rank = (e: Entry) =>
+    e.n === q ? 0 : (' ' + e.n).includes(' ' + q) ? 1 : e.n.includes(q) ? 2 : (' ' + e.t).includes(' ' + q) ? 3 : e.t.includes(q) ? 4 : 9
+  return index
+    .map((e) => ({ e, r: rank(e) }))
+    .filter((x) => x.r < 9)
+    .sort((a, b) => a.r - b.r)
+    .slice(0, 12)
+    .map(({ e }) => {
+      const at = Math.max(0, e.text.toLowerCase().indexOf(query.trim().toLowerCase()) - 40)
+      return { ...e, snippet: (at ? '… ' : '') + e.text.slice(at, at + 110) + (e.text.length > at + 110 ? '…' : '') }
+    })
+}

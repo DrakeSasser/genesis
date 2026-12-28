@@ -1,0 +1,216 @@
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+namespace Genesis.Core;
+
+public sealed class ConflictException(string message) : Exception(message);
+public sealed class InvalidEditException(string message) : Exception(message);
+
+/// <summary>
+/// Reads and writes the world folder. The files are the only copy, so they are read fresh for every
+/// request: an edit made in another editor, or by git, shows up on the next load.
+/// </summary>
+public sealed partial class WorldStore(string root)
+{
+    public static readonly string[] Types =
+        ["place", "person", "faction", "species", "term", "plot", "scene", "event", "deity", "item", "monster", "homebrew", "session", "overview"];
+
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+    private static readonly UTF8Encoding Utf8 = new(false);
+    private readonly Lock _lock = new();
+
+    private string ArticlesDir => Path.Combine(root, "articles");
+    private string ChaptersDir => Path.Combine(root, "chapters");
+    private string OutlinePath => Path.Combine(root, "outline.txt");
+    public string ImagesDir => Path.Combine(root, "images");
+
+    private sealed record WorldFile(string Title);
+    private sealed record GroupFile(string Id, string Name, string[] Articles, string[] Parts, string? Link = null, Learned[]? Learned = null, string[]? Pending = null, Reached[]? Reached = null);
+
+    public World Load()
+    {
+        lock (_lock)
+        {
+            if (!Directory.Exists(ArticlesDir)) throw new DirectoryNotFoundException($"No articles folder in {Path.GetFullPath(root)}");
+            var articles = Directory.EnumerateFiles(ArticlesDir, "*.md", SearchOption.AllDirectories)
+                .Select(f => Article.Parse(IdOf(f), File.ReadAllText(f))).OrderBy(a => a.Id, StringComparer.Ordinal).ToList();
+            var chapters = Directory.Exists(ChaptersDir)
+                ? Directory.EnumerateFiles(ChaptersDir, "*.md").ToDictionary(f => Path.GetFileNameWithoutExtension(f), ReadChapter) : [];
+            var groups = File.Exists(GroupsPath) ? JsonSerializer.Deserialize<GroupFile[]>(File.ReadAllText(GroupsPath), Json)! : [];
+            var images = Directory.Exists(ImagesDir) ? Directory.EnumerateFiles(ImagesDir).Select(f => Path.GetFileName(f)!).ToHashSet() : [];
+            var world = new World(articles, Outline.Parse(ReadOutline().Text), chapters,
+                [.. groups.Select(g => new Reader(g.Id, g.Name, false, g.Articles.Concat(g.Pending ?? []).ToHashSet(), g.Parts.ToHashSet(), g.Link ?? "")
+                    { Learned = g.Learned ?? [], Reached = g.Reached ?? [], Pending = (g.Pending ?? []).Except(g.Articles).ToHashSet() })], images, ReadTitle());
+            world.Beats = ReadBeats(world);
+            return world;
+        }
+    }
+
+    /// <summary>Gives every group its own unguessable link, once. It stays the same until it is deleted from groups.json.</summary>
+    public void EnsureLinks()
+    {
+        lock (_lock)
+        {
+            if (!File.Exists(GroupsPath)) return;
+            var groups = JsonNode.Parse(File.ReadAllText(GroupsPath))!.AsArray();
+            var changed = false;
+            foreach (var g in groups.OfType<JsonObject>())
+                if (g["link"]?.ToString() is not { } link || !LinkPattern().IsMatch(link)) { g["link"] = Publisher.NewLink(); changed = true; }
+            if (changed) Write(GroupsPath, groups.ToJsonString(Json) + "\n");
+        }
+    }
+
+    private string ReadTitle()
+    {
+        var path = Path.Combine(root, "world.json");
+        return File.Exists(path) ? JsonSerializer.Deserialize<WorldFile>(File.ReadAllText(path), Json)!.Title : "Untitled world";
+    }
+
+    public Article SaveArticle(string id, string name, string type, bool knownToAll, string body, string version)
+    {
+        lock (_lock)
+        {
+            var world = Load();
+            var article = world.ById(id) ?? throw new KeyNotFoundException(id);
+            CheckVersion(article.Version, version);
+            name = CheckName(name, world, article);
+            CheckType(type);
+            var old = article.Name;
+            (article.Type, article.KnownToAll, article.Body) = (type, knownToAll, Blocks.AddMissingIds(body));
+            if (name != old)
+            {
+                article.Name = name;
+                article.Body = RenameLinks(article.Body, old, name);
+            }
+            Write(PathOf(id), article.Serialize());
+            if (name != old)
+            {
+                foreach (var a in world.Articles.Where(a => a.Id != id)) RewriteLinks(a, PathOf(a.Id), old, name);
+                if (Directory.Exists(ChaptersDir))
+                    foreach (var f in Directory.EnumerateFiles(ChaptersDir, "*.md")) RewriteLinks(Article.Parse(f, File.ReadAllText(f)), f, old, name);
+                Write(OutlinePath, Outline.Rename(ReadOutline().Text, old, name));
+            }
+            return Article.Parse(id, File.ReadAllText(PathOf(id)));
+        }
+    }
+
+    public Article CreateArticle(string name, string type, string? after, string? chapter, bool knownToAll = false)
+    {
+        lock (_lock)
+        {
+            var world = Load();
+            name = CheckName(name, world, null);
+            CheckType(type);
+            var slug = World.Slug(name);
+            if (slug.Length == 0) throw new InvalidEditException("The name needs at least one letter or number.");
+            var id = $"{type}/{slug}";
+            for (var n = 2; File.Exists(PathOf(id)); n++) id = $"{type}/{slug}-{n}";
+            var article = Article.Create(id, name, type);
+            article.KnownToAll = knownToAll;
+            Write(PathOf(id), article.Serialize());
+            Write(OutlinePath, Outline.Insert(ReadOutline().Text, name, after, chapter));
+            return Article.Parse(id, File.ReadAllText(PathOf(id)));
+        }
+    }
+
+    /// <summary>Saves a chapter's intro and outro. The file is created the first time one is written.</summary>
+    public ChapterEdges SaveChapter(string slug, string intro, string outro, bool knownToAll, string version)
+    {
+        lock (_lock)
+        {
+            var world = Load();
+            var title = world.Outline.FirstOrDefault(c => World.Slug(c.Title) == slug)?.Title ?? throw new KeyNotFoundException(slug);
+            var article = world.Chapter(slug).Article;
+            CheckVersion(article.Version, version);
+            (article.Name, article.KnownToAll) = (title, knownToAll);
+            article.Body = $"# Intro\n\n{Blocks.AddMissingIds(intro.Trim())}\n\n# Outro\n\n{Blocks.AddMissingIds(outro.Trim())}";
+            var path = Path.Combine(ChaptersDir, slug + ".md");
+            Write(path, article.Serialize());
+            return ReadChapter(path);
+        }
+    }
+
+    public (string Text, string Version) ReadOutline()
+    {
+        var text = File.Exists(OutlinePath) ? File.ReadAllText(OutlinePath) : "";
+        return (text.ReplaceLineEndings("\n"), Article.Hash(text));
+    }
+
+    public (string Text, string Version) SaveOutline(string text, string version)
+    {
+        lock (_lock)
+        {
+            var before = ReadOutline();
+            CheckVersion(before.Version, version);
+            var (old, now) = (Outline.Parse(before.Text), Outline.Parse(text));
+            foreach (var g in now.GroupBy(c => World.Slug(c.Title)).Where(g => g.Count() > 1 || g.Key.Length == 0))
+                throw new InvalidEditException($"Chapter titles must be different from each other: {g.First().Title}");
+            Write(OutlinePath, text.ReplaceLineEndings("\n").TrimEnd() + "\n");
+            // A retitled chapter keeps its intro and outro.
+            if (old.Count == now.Count)
+                foreach (var (a, b) in old.Zip(now).Select(p => (World.Slug(p.First.Title), World.Slug(p.Second.Title))).Where(p => p.Item1 != p.Item2))
+                {
+                    var (from, to) = (Path.Combine(ChaptersDir, a + ".md"), Path.Combine(ChaptersDir, b + ".md"));
+                    if (File.Exists(from) && !File.Exists(to) && now.All(c => World.Slug(c.Title) != a)) File.Move(from, to);
+                }
+            return ReadOutline();
+        }
+    }
+
+    private static ChapterEdges ReadChapter(string path)
+    {
+        var a = Article.Parse("chapters/" + Path.GetFileNameWithoutExtension(path), File.ReadAllText(path));
+        var parts = OutroPattern().Split(IntroPattern().Replace(a.Body, ""), 2);
+        return new(a, parts[0].Trim(), parts.Length > 1 ? parts[1].Trim() : "");
+    }
+
+    private static void RewriteLinks(Article a, string path, string from, string to)
+    {
+        var body = RenameLinks(a.Body, from, to);
+        if (body == a.Body) return;
+        a.Body = body;
+        Write(path, a.Serialize());
+    }
+
+    private static string RenameLinks(string body, string from, string to) =>
+        Regex.Replace(body, $@"\[\[{Regex.Escape(from)}(?=\]\]|\|)", _ => "[[" + to);
+
+    private static string CheckName(string name, World world, Article? self)
+    {
+        name = name.Trim();
+        if (name.Length is 0 or > 120) throw new InvalidEditException("Give the article a name of up to 120 characters.");
+        if (name.IndexOfAny(['[', ']', '|', '\n', '\r', '{', '}']) >= 0 || name.StartsWith("# ") || name.StartsWith("= "))
+            throw new InvalidEditException("Names can't contain [ ] { } or |, or start with # or =.");
+        if (world.Find(name) is { } other && other.Id != self?.Id) throw new InvalidEditException($"\"{other.Name}\" already uses that name.");
+        return name;
+    }
+
+    private static void CheckType(string type)
+    {
+        if (!Types.Contains(type)) throw new InvalidEditException($"Unknown article type: {type}");
+    }
+
+    private static void CheckVersion(string current, string given)
+    {
+        if (current != given) throw new ConflictException("This was changed somewhere else since you opened it.");
+    }
+
+    private string IdOf(string path) => Path.ChangeExtension(Path.GetRelativePath(ArticlesDir, path), null).Replace('\\', '/');
+    private string PathOf(string id) => Path.Combine(ArticlesDir, id.Replace('/', Path.DirectorySeparatorChar) + ".md");
+
+    // Written beside the target and then swapped in, so a crash never leaves half a file.
+    private static void Write(string path, string text)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var temp = path + ".tmp";
+        File.WriteAllText(temp, text, Utf8);
+        File.Move(temp, path, true);
+    }
+
+    [GeneratedRegex("^[a-z0-9]{16,40}$")] private static partial Regex LinkPattern();
+    [GeneratedRegex(@"\A\s*# Intro[ \t]*(?:\n|\z)")] private static partial Regex IntroPattern();
+    [GeneratedRegex(@"^# Outro[ \t]*$", RegexOptions.Multiline)] private static partial Regex OutroPattern();
+}
