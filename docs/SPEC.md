@@ -2,7 +2,7 @@
 
 Living documentation for people and AI assistants. **Part 1 is what exists today. Part 2 is what is agreed and coming next. Part 3 is older ideas that are not built.** Nothing in Parts 2 and 3 should be read as working.
 
-Last checked against the code: 27 December 2026. Examples use the invented sample world, never the real one.
+Last checked against the code: 28 December 2026. Examples use the invented sample world, never the real one.
 
 **Keeping this true:** change this file in the same piece of work as the code. When something from Part 2 is built, rewrite it as fact in Part 1 and add its decisions to section 10. A check in `tests/Genesis.Tests` fails if a source file isn't listed in section 3.
 
@@ -46,6 +46,8 @@ There are no accounts or roles. The two are separate programs with separate data
 | To-dos | Every gap in one list. Exact matches can be filled in together | 6 |
 | Groups | Several player groups, each with its own knowledge and link | 5 |
 | Reveal | Shows a group an article or one DM-only block, after showing the exact text. Can be taken back | 5 |
+| Maps | Pictures or moving maps with zoom, pins, notes, and a marker for each group. A pin's note also shows in its article | 7a |
+| References | The DM's own PDFs, searchable, with links from articles that open the entry. Never sent to players | 7b |
 | Story beats | A page of the moments when the party learns something, what each reveals, and how far each group has got | 7 |
 | Publish | Sends all edits, after listing what each group will newly see | 8 |
 | Live updates | Uploads to Cloudflare Pages by itself. Open player pages update within about half a minute | 8 |
@@ -81,6 +83,8 @@ Text always moves in this order: **files, then the filter, then assembly, then t
 | `Publisher.cs` | Writes the player site |
 | `Comments.cs` | Comments: the DM's own, the copy of players', and which groups can read the text one is on |
 | `Beats.cs` | Story beats: what each reveals, and how far each group has got |
+| `Maps.cs` | Maps, pins and markers, who may see them, and keeping uploaded files |
+| `References.cs` | The DM's books and what was found in them. Has nothing to do with `World` or `Publisher`, on purpose |
 | `Todos.cs` | Finds, fills in and restores `{todo}` markers, and works out what an edit replaced |
 
 ### Genesis.Api: the local server
@@ -105,6 +109,15 @@ Text always moves in this order: **files, then the filter, then assembly, then t
 | `Window.svelte` | The frame every window uses |
 | `Access.svelte` | The checkboxes for who can see an article |
 | `BeatsPage.svelte`, `BeatEditor.svelte`, `PickArticle.svelte` | Story beats, and choosing an article by name |
+| `MapView.svelte`, `MapPage.svelte`, `PinNotes.svelte`, `pins.ts` | Maps, on both pages: the zoomable map, the page around it, and pins inside articles |
+| `MapsDm.svelte`, `MapForm.svelte`, `PinForm.svelte`, `MapReveal.svelte` | The DM's side of maps |
+| `mapfile.ts` | Opens a chosen file and makes the players' copy, in the browser |
+| `findentries.ts` | Finds entries in the words on a book's pages. No PDF or browser code in it |
+| `bookfile.ts` | Reads and draws PDFs with `pdf.js`, which loads only when a book is opened |
+| `refs.svelte.ts` | The list of entries, and finding one by name |
+| `RefsPage.svelte`, `RefBookForm.svelte`, `RefEntryForm.svelte` | The References page, adding a book, and fixing an entry |
+| `RefCard.svelte`, `PagePart.svelte` | The card for one entry, and drawing part of a page |
+| `PickRef.svelte`, `RefNote.svelte` | Which entry an article is, while editing and in the book |
 | `TodoPanel.svelte`, `FillTodo.svelte` | To-dos |
 | `PlayerView.svelte` | The real player page, inside the DM's |
 | `DisplayOptions.svelte` | Display settings. In the DM's Settings window, and in the player page's Display button (`DisplaySettings.svelte`) |
@@ -128,9 +141,11 @@ Text always moves in this order: **files, then the filter, then assembly, then t
 | `articles/<type>/<name>.md` | One article each |
 | `outline.txt` | `# Title` starts a chapter, `= Title` is a heading, other lines are article names. Two spaces nest a line |
 | `chapters/<chapter>.md` | A chapter's intro and outro |
-| `groups.json` | Each group's name, link, and what it learned and when. `pending` holds articles waiting for the next publish, and `reached` the story beats |
+| `groups.json` | Each group's name, link, and what it learned and when. `pending` holds articles waiting for the next publish, and `reached` the story beats, and `markers` where it is on each map. Known maps and pins are listed with the articles, as `map/…` and `pin/…` |
 | `comments.json` | The DM's own comments, and a copy of everyone's from the site |
 | `beats.json` | The story beats, in order. Made the first time one is changed |
+| `maps.json` | Maps, and their pins |
+| `maps/` | Map pictures and videos, named by their contents, so one never changes |
 | `images/` | `cover.svg` is for everyone, `cover-dm.svg` for the DM |
 | `world.json` | The title |
 | `site.json` | The Cloudflare project's name and address, the comment database, and the key to it |
@@ -145,17 +160,19 @@ An article's id is its path, such as `person/captain-vey`. It stays the same whe
 | `name`, `type` | Required |
 | `visibility` | `players` means every group knows it from the start. Anything else means hidden. New articles start hidden |
 | `aliases` | Other names that links can use |
+| `reference` | The name of an entry in the DM's books. Only the DM sees it |
 | `secret_name` | `true` when the name alone is a spoiler |
 | `reveals` | Old. Lists typed into scenes become story beats until `beats.json` exists, and are ignored after that |
 | `level`, `school`, `casting_time`, `range`, `components`, `duration`, `species`, `gender`, `height`, `weight`, `eyes`, `hair`, `skin` | Shown as a list of facts |
 
-Only name, type and who can see it can be changed in the app. The rest are edited in the file.
+Only name, type, the reference and who can see it can be changed in the app. The rest are edited in the file.
 
 ### Writing format
 
 | Syntax | Purpose | Players get |
 |---|---|---|
 | `[[Saltmere]]`, `[[Captain Vey\|the Captain]]` | Link by name or alias | A link if they know it, plain text if not |
+| `[[ref:Siren Song Lyre]]`, `[[ref:Siren Song Lyre\|the lyre]]` | Open an entry in the DM's own books | Plain text |
 | `:::dm #id` ... `:::` | DM-only section. The id is added when saving | Nothing, until revealed |
 | `{dm: text}` | DM-only words inside a sentence. Can't be revealed on its own | Nothing |
 | `:::hook` ... `:::` | Something that might happen | Nothing |
@@ -205,8 +222,8 @@ The buttons are split by what the DM is doing. Search is always there.
 
 | Where | For | Holds |
 |---|---|---|
-| **Build** | Writing the world | Show articles, outline, story beats (planning them), to-dos, new article. Articles and intros show **Edit** |
-| **Play** | Running a session, and looking after groups | The group at the table, story beats (reaching them), comments, player view, publish. Articles and DM-only blocks show **Reveal** |
+| **Build** | Writing the world | Show articles, outline, maps, story beats (planning them), references, to-dos, new article. Articles and intros show **Edit** |
+| **Play** | Running a session, and looking after groups | The group at the table, maps, story beats (reaching them), references, comments, player view, publish. Articles and DM-only blocks show **Reveal** |
 | **Settings** | Rarely changed | Display, groups and their links, the player site, help |
 
 - **The group is chosen once,** at the top of Play. Reveals, story beats and the player view all use it.
@@ -214,7 +231,7 @@ The buttons are split by what the DM is doing. Search is always there.
 - The number on **Publish** counts the articles, intros and outros that would change for any group. The number of new comments shows on **Play** while in Build.
 - Switching modes keeps the place in the book or the list of beats, and closes a panel that belongs to the other mode, asking first if it has unsaved changes.
 - In Build, the button for a beat opens it for editing. In Play, it reveals it.
-- **Windows** are for short jobs that need an answer: a new article, publishing, settings, filling in a to-do. **Side panels** are for work done while reading: editing, revealing, comments, to-dos. **Pages** need the whole screen: story beats and help.
+- **Windows** are for short jobs that need an answer: a new article, publishing, settings, filling in a to-do. **Side panels** are for work done while reading: editing, revealing, comments, to-dos. **Pages** need the whole screen: story beats, maps, references and help. A reference opens in a window, so the page behind it keeps its place.
 - Clicking outside a window closes it, except where something typed would be lost. Settings opens at the side with a light shade, so changes to the display can be seen.
 - The mode and group are remembered in that browser. Players have a simpler bar, and none of this.
 
@@ -257,6 +274,85 @@ A beat is a moment when the party learns something. It has a name, and optionall
 - Clearing a mark, or deleting a beat, never takes back what a group learned.
 - A beat's article shows a button for it in the DM's book.
 - Beats, notes and progress never reach players. A check looks for them in every published file.
+
+## 7a. Maps
+
+A map is a picture with pins. Maps and pins follow the same rules as articles: hidden until shown, revealed one at a time in Play, or ticked in Build and sent by the next publish.
+
+| Who sees it | Rule |
+|---|---|
+| A map | Groups that know it. It is shown whole |
+| A pin | Groups that know both the map and the pin. A new pin is the DM's alone |
+| A pin about one group | Never any other group, whatever `groups.json` says |
+| A group's marker | That group, and the DM. It goes out as soon as it is moved, because it isn't an edit |
+
+- **Notes are filtered like articles,** so `{dm: }`, `:::dm` and links behave the same. The secret name check covers map names, pin names and notes.
+- **Revealing** shows the exact note first. It sends that map or pin, and leaves other edits to the map at home. A pin can't be revealed before its map.
+- **A linked pin** adds its name and note to the end of its article, for readers who have both. A pin named after an article is linked to it when it is made, and the link can be removed.
+- In Play, pins about other groups aren't shown.
+- Pins keep their place when the picture is replaced, because places are stored as parts of the width and height.
+
+### Files
+
+| Kind | Players get |
+|---|---|
+| PNG, JPG, WebP, AVIF, BMP | A flat WebP copy, at most 4,096 pixels on its longest side |
+| SVG | The same. Never the drawing itself, because its source can hold hidden layers |
+| Moving GIF, WebP, PNG, MP4, WebM | The file as it is up to 25 MB (Cloudflare's limit), and a still. Over that, only the still |
+| `.dd2vtt`, `.uvtt`, `.df2vtt` | The picture inside, treated like any other. Walls and lights are ignored |
+
+- The browser opens the file and makes the copies, so no picture library is needed. What the browser can't open (TIFF, HEIC, project files) is refused, with what to do instead.
+- Under 500 pixels is refused, and under 1,500 gives a warning. The limit is 95 MB, because GitHub refuses 100 MB.
+- The server checks each file's first bytes and ignores its name. The DM's copy is served with rules that stop a drawing from running anything.
+- Files are kept outside `.published/`. Unused ones are deleted after a day.
+- **A secret drawn into the picture can't be hidden.** The form says so.
+
+### Using the map
+
+- It opens fitted to the page and can't be zoomed out further or dragged out of sight. It zooms in until one dot of the picture is three on the screen.
+- Scroll, pinch, drag, buttons, or the keyboard. Pins stay the same size.
+- **Placing** is one click, or moving the map under a crosshair and pressing Enter. Nothing needs dragging.
+- Every pin is also in a list.
+- Moving maps have a stop button, and start still for anyone whose device asks for less movement.
+
+## 7b. References
+
+The DM's own books, as PDFs, to look things up in and link to. **For the DM only.** Most of these books may not be shared, so nothing from them is sent to players, and they are kept out of both repos.
+
+| Where | What it does |
+|---|---|
+| **Build > References** | Add, rename and remove books. Look things up. Fix an entry, or add one |
+| **Play > References** | Look things up |
+| The search box, in both modes | Entries with a matching name are listed after the articles, under "From your books" |
+| `[[ref:Name]]` in an article | A link that opens the entry |
+| **In your books**, while editing an article | Says which entry the article is. The DM then sees the start of that entry at the end of the article. If a name is close, it is offered |
+
+**A card** shows an entry over the page. **Entry** is how it looks in the book. **Text** is only the words, in the reader's own font and size. **Page** is the whole page, and turns to the ones around it. Pages are given as printed in the book.
+
+### Finding entries
+
+The browser reads the PDF and looks for headings. A heading and what follows it, up to the next one, is an entry.
+
+| Kind | How it is recognized |
+|---|---|
+| Creature | A line such as "Medium fey, neutral", or an "Armor Class" line. The name is the nearest heading |
+| Item | A line under the heading such as "Wondrous item, rare" |
+| Spell | A line under the heading with a level and school |
+| Table | A heading above a row that starts with a die, such as d6 |
+| Section | Any other heading |
+
+- **These are guesses.** The DM can change a name or a kind, mark out a different part of the page, or remove or add an entry. A link to the old name still works.
+- The picture is the book's own page, so a mistake in reading affects the name and the Text view, never what the Entry view says.
+- A scan with no text in it can be opened and marked out by hand. Genesis doesn't read words out of pictures.
+- Adding the same file again replaces its entries, after asking.
+
+### Where books are kept
+
+`references/`, beside `world/`, with a folder for each book: `book.pdf`, and `entries.json` for what was found. The folder's name is made from the file's contents.
+
+- `.gitignore` keeps the folder out of the app's repo, and it isn't inside `world/`, so it isn't in the world's either. **It needs its own backup.** The PDFs can be added again, but corrections would be lost.
+- An article holds only an entry's name, never its text. On a computer without the book, the link says so.
+- The code that makes player pages is never given the folder. For players, a `[[ref:…]]` link is plain words, and which entry an article is gets left out. A check covers both.
 
 ## 8. Publishing
 
@@ -329,6 +425,8 @@ Examples use the Curse of Strahd setting with our own text. The player half must
 | Story beats in both modes | Planned in Build, reached in Play | Writing a beat is building. At the table, only the next reveal matters |
 | Adding pins to maps | Only the DM, to start | Keeps players' pages read-only apart from comments |
 | Maps | Shown whole. No uncovering as a group explores | Much simpler. It can be added later |
+| Maps and pins are known the way articles are | Kept in the same list for each group | Reveal, publish, take back and Recently learned already worked. A second set of rules could disagree with the first |
+| Players' map copies | Made flat, by the DM's browser | Removes hidden layers and photo details, and needs no picture library |
 | Player names | Asked for on the page, not enforced | No accounts wanted. So nothing secret can depend on a name |
 | Where comments live | A small service and database on Cloudflare, apart from the pages | Players need somewhere to write. The book keeps working without it |
 | The DM's private comments | Never leave the DM's computer | They are often about secrets |
@@ -336,7 +434,10 @@ Examples use the Curse of Strahd setting with our own text. The player half must
 | Story beats | Their own page, shared by all groups, with progress kept in each group | Progress in one group must not affect another. Leaves room for group profiles |
 | Matching to-dos | Always ask, never change silently | Identical words can need different answers |
 | Rules edition | 2024 by default, 2014 for comparison | What the DM's games use |
-| Packages | None in .NET, few in the front end | Light, and little to keep updated |
+| The DM's books | On their computer only, in neither repo | They were bought to use, not to share |
+| What a reference card shows | The book's own page, cut to the entry | Text pulled from a PDF loses tables and order. The picture can't be wrong |
+| Finding entries | Guessed from headings, and corrected by hand | Every publisher lays books out differently, so there is nothing exact to rely on |
+| Packages | None in .NET, few in the front end. `pdf.js` is the largest, and only the DM's page has it | Light, and little to keep updated |
 
 ## 11. Known limits
 
@@ -344,7 +445,12 @@ Examples use the Curse of Strahd setting with our own text. The player half must
 - The fact fields at the top of an article are not filtered. If a group knows the article, it sees all of them. Markers such as `{dm: }` don't work there.
 - `{dm: }` notes, hooks and pictures can't be revealed. Only whole articles and `:::dm` blocks can.
 - There is one person at the keyboard: no sign-in, and no protection if someone else uses the computer.
-- No spelling tolerance in search, no offline copy, no rules content.
+- To-dos in pin notes aren't in the to-do list, and `:::dm` parts of a note can't be revealed on their own.
+- Moving maps are sent as they are, including any details stored in the file.
+- Entries in books are guesses. Names drawn as artwork, scans and unusual layouts give odd names or edges. Tried on one official book (2.5 seconds for 260 pages) and on homebrew pages in one and two columns.
+- Marking out an entry by hand covers one part of one page.
+- A PDF that needs a password can't be added.
+- No spelling tolerance in search, no offline copy, no built-in rules.
 
 ## 12. Tests
 
@@ -364,43 +470,29 @@ One check makes sure no name from the real world has slipped into the code, docs
 
 In build order. Points marked **Proposed** are not confirmed yet.
 
-### 13.1 Maps
+### 13.1 Group profiles
 
-- Upload a picture as a map. Zoom and drag it with a mouse, by touch, and with the keyboard.
-- **Pins** have a position, size, color, name and note. A pin can link to an article when it is made, or later.
-- Only the DM adds or moves pins, to start with.
-- Maps go in both modes: made in Build, used in Play.
-- **Each pin is DM only, or DM and players.** The server leaves DM-only pins out of a group's files, like everything else.
-- **Pins and notes belong to a group**, so two groups can use one map differently. **Proposed:** a pin can also be for all groups, such as a city everyone knows.
-- **Group markers** show where each group is now. Each group sees only its own.
-- A linked pin's note shows at the end of its article, under the map's name, with a link to the pin.
-- **Proposed:** a map is hidden until it is shown to a group, like an article. It is shown whole or not at all. Uncovering it as a group explores ("fog of war") may come later. Secrets drawn into the picture itself can't be hidden, so use a player copy of the map.
-- Needs pictures to reach players for the first time. They get new, meaningless file names, and are made smaller if they are very large.
-- Every pin is also in a list, for people who can't use the map itself.
-- Brings the first part of **group profiles**: a page for each group with where it is on the map and in the story, and notes that are true only for it. A group's notes sit on top of the shared text and never edit it.
+Wanted. Maps built the first part: each group has a marker, and pins that are only about it.
 
-### 13.2 References
+- Each group gets a page: where it is on the map and in the story, and notes that are true only for it ("killed the captain in session 9").
+- The aim is one living document, with a version for each group. A group's differences sit on top of the shared text and never edit it.
+- **To decide then:** whether a group's note can replace a passage in that group's book, or only be added beside it.
 
-Two kinds, found and shown the same way:
+### 13.2 Built-in rules
 
-| | Built-in rules | Uploaded documents |
-|---|---|---|
-| What | The free 2014 and 2024 rules (sections 14.1 to 14.3) | PDFs the DM adds, official or homemade |
-| Players can see | Yes | **No, by default** |
+The other half of references (section 7b), and the part players can use: the free 2014 and 2024 rules, found and shown the same way as the DM's own books. Sections 14.1 to 14.3 have the details.
 
-- Link with `[[ref:Siren Song Lyre]]`. Clicking opens a card over the page with the entry, its book and page number, and a link to that page of the PDF.
-- Uploading reads the text and finds headings, which become entries. Finding them is a guess that depends on the layout, so the DM can correct an entry: its name, where it starts and where it ends.
-- Scanned pages with no text in them can't be read, only opened.
-- **Documents and the text taken from them stay on the DM's computer.** Most official books may not be shared. They live in a `references/` folder outside both repos, and never go to the player site. The app says so when one is added.
-- **Proposed:** players get the DM's own words about an item. A document the DM wrote or may share can be marked as shareable.
-- An article can say which entry it is, so the card shows on the article for the DM.
-- Needs a PDF reader in the DM's page: Mozilla's `pdf.js`. That is a new front-end package.
+- **Proposed:** a book the DM wrote, or may share, can be marked as shareable, so its cards work for players too.
 
 ### 13.3 DM on a phone
 
 - Wanted, but not if it complicates the rest. Play is most of what a phone needs, and it already fits one.
 - **Proposed:** a private connection from the phone to the app on the DM's computer, using an existing tool such as Tailscale. Secrets stay on that computer, and Genesis itself only needs a setting (`AllowedHosts`). The computer has to be on.
 - Not proposed: putting the DM's version online behind a login.
+
+### 13.4 Uncovering a map
+
+Maybe later: a map that fills in as a group explores it ("fog of war"). Hidden areas would have to be cut out of the picture before it is sent, not covered in the page.
 
 # Part 3: Older ideas, not built
 

@@ -32,6 +32,8 @@ public sealed partial class World
     /// <summary>Story beats, in order.</summary>
     public IReadOnlyList<Beat> Beats { get; internal set; } = [];
 
+    public IReadOnlyList<WorldMap> Maps { get; internal set; } = [];
+
     /// <summary>Beats made from the "reveals" lists that scenes used to have: article names, or "Name#part" for one DM-only part.</summary>
     internal IReadOnlyList<Beat> BeatsFromScenes() =>
         [.. Outline.SelectMany(c => c.Nodes).Where(n => !n.IsGroup).Select(n => Find(n.Title)).OfType<Article>().Distinct().Where(a => a.List("reveals").Count > 0)
@@ -39,7 +41,7 @@ public sealed partial class World
                 .Where(p => p.Article is not null).Select(p => new RevealItem(p.Article!.Id, p.Part))]))];
 
     /// <summary>The same articles, read by different groups.</summary>
-    public World With(IReadOnlyList<Reader> groups) => new(Articles, Outline, _chapters, groups, _images, Title) { Beats = Beats };
+    public World With(IReadOnlyList<Reader> groups) => new(Articles, Outline, _chapters, groups, _images, Title) { Beats = Beats, Maps = Maps };
 
     public string Title { get; }
     public IReadOnlyList<Article> Articles { get; }

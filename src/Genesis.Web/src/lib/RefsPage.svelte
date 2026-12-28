@@ -1,0 +1,77 @@
+<script lang="ts">
+  import { api, type Mode, type RefBook, type RefHit } from './api'
+  import { forget } from './bookfile'
+  import RefBookForm from './RefBookForm.svelte'
+  import RefEntryForm from './RefEntryForm.svelte'
+  import { about, pageOf, refs, type RefAt } from './refs.svelte'
+  import { tip } from './tip'
+
+  let { mode, open }: { /** Books are added and changed in Build. */ mode: Mode; open: (at: RefAt) => void } = $props()
+
+  let query = $state('')
+  let inText = $state.raw<RefHit[]>([])
+  let adding = $state(false)
+  let entering = $state.raw<RefBook>()
+  let error = $state('')
+  let timer = 0
+  const byName = $derived(refs.search(query, 30))
+  const more = $derived(inText.filter((h) => !byName.some((n) => n.book.id === h.book && n.entry.id === h.entry)))
+  const kinds = ['monster', 'item', 'spell', 'section', 'table'] as const
+  const plural = { monster: 'Creatures', item: 'Items', spell: 'Spells', section: 'Sections', table: 'Tables' }
+
+  function look() {
+    clearTimeout(timer)
+    const q = query.trim()
+    if (q.length < 3) { inText = []; return }
+    timer = window.setTimeout(async () => { try { const h = await api.searchReferences(q); if (q === query.trim()) inText = h } catch (e) { error = (e as Error).message } }, 200)
+  }
+  function openHit(h: RefHit) {
+    const book = refs.books.find((b) => b.id === h.book)
+    const entry = book?.entries.find((e) => e.id === h.entry)
+    if (book && entry) open({ book, entry })
+  }
+  async function run(work: () => Promise<unknown>) { error = ''; try { await work() } catch (e) { error = (e as Error).message } await refs.refresh() }
+  function rename(b: RefBook) { const n = prompt('Name of the book', b.name)?.trim(); if (n && n !== b.name) run(() => api.renameReference(b.id, n)) }
+  function remove(b: RefBook) { if (confirm(`Remove ${b.name} from Genesis? Links to it will stop opening. Your original file isn't touched.`)) { forget(b.id); run(() => api.deleteReference(b.id)) } }
+</script>
+
+{#snippet listed(b: RefBook, k: (typeof kinds)[number], list: RefBook['entries'])}
+  {#if list.length}<details><summary>{plural[k]} ({list.length})</summary>
+    <ul class="ref-list">{#each k === 'section' ? list : list.toSorted((x, y) => x.name.localeCompare(y.name)) as e (e.id)}<li><button type="button" class="text" onclick={() => open({ book: b, entry: e })}>{e.name}</button> <span class="help">{pageOf(b, e.page)}</span></li>{/each}</ul></details>{/if}
+{/snippet}
+
+<header class="intro-row">
+  <h1>References</h1>
+  {#if mode === 'build'}<button type="button" class="save" onclick={() => (adding = true)} {@attach tip('Add a PDF, so you can look things up in it')}>Add a book</button>{/if}
+</header>
+<p class="help">Your own books, to look things up in and link to. Only you can see them, and they never leave this computer.</p>
+{#if error}<div class="error" role="alert">{error}</div>{/if}
+
+{#if refs.books.length}
+  <input class="ref-search" type="search" placeholder="Search your books" aria-label="Search your books" autocomplete="off" bind:value={query} oninput={look} />
+{:else}<p>{mode === 'build' ? 'There are no books here yet. Add one, and Genesis finds the items, creatures and sections in it.' : 'There are no books here yet. You can add one in Build.'}</p>{/if}
+
+{#if query.trim()}
+  <ul class="ref-hits" aria-label="Found by name">
+    {#each byName as h (h.book.id + h.entry.id)}<li><button type="button" onclick={() => open(h)}><b>{h.entry.name}</b><span class="help">{about(h)}</span></button></li>{/each}
+  </ul>
+  {#if more.length}<h2>Found in the text</h2>
+    <ul class="ref-hits">{#each more as h (h.book + h.entry)}<li><button type="button" onclick={() => openHit(h)}><b>{h.name}</b><span class="help">{h.before}<mark>{h.match}</mark>{h.after}</span></button></li>{/each}</ul>{/if}
+  {#if !byName.length && !more.length}<p class="empty" role="status">Nothing found in your books.</p>{/if}
+{:else}
+  {#each refs.books as b (b.id)}
+    <section class="group">
+      <div class="what"><div><h2>{b.name}</h2><p class="help">{b.pages} pages, {b.entries.length.toLocaleString()} entries</p></div>
+        {#if mode === 'build'}<div class="seg">
+          <button type="button" class="quiet" onclick={() => (entering = b)} {@attach tip('Mark out something Genesis missed')}>Add an entry</button>
+          <button type="button" class="quiet" aria-label="Rename {b.name}" onclick={() => rename(b)}>Rename</button>
+          <button type="button" class="quiet" aria-label="Remove {b.name}" onclick={() => remove(b)}>Remove</button></div>{/if}</div>
+      {#each kinds as k (k)}
+        {@render listed(b, k, b.entries.filter((e) => e.kind === k))}
+      {/each}
+    </section>
+  {/each}
+{/if}
+
+{#if adding}<RefBookForm close={() => (adding = false)} saved={async () => { await refs.refresh(); adding = false }} />{/if}
+{#if entering}<RefEntryForm book={entering} close={() => (entering = undefined)} saved={async () => { await refs.refresh(); entering = undefined }} />{/if}

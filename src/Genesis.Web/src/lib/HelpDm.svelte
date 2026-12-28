@@ -20,6 +20,7 @@ The Count has come to the window every night, and she has started to answer him.
   const marks = [
     ['[[Madam Eva]]', 'A link. If a group has not learned about her, they see plain text'],
     ['[[Madam Eva|the fortune-teller]]', 'The same link, with different words showing'],
+    ['[[ref:Tarokka Deck]]', 'A link to something in your own books. Players see plain text'],
     [':::dm … :::', 'A DM-only part. Can be revealed on its own later. Put one secret in each'],
     ['{dm: … }', 'A DM-only note inside a sentence. Players never get it'],
     [':::hook … :::', 'Something that might happen. Players never get it'],
@@ -36,8 +37,8 @@ The Count has come to the window every night, and she has started to answer him.
   <div class="wide-table"><table>
     <thead><tr><th scope="col">Where</th><th scope="col">What it's for</th><th scope="col">What you'll find</th></tr></thead>
     <tbody>
-      <tr><th scope="row">Build</th><td>Writing your world</td><td>New articles, the outline, story beats, to-dos, and <b>Edit</b> on every article</td></tr>
-      <tr><th scope="row">Play</th><td>Running a session, and looking after your groups</td><td>Marking story beats, comments, the player view, publishing, and <b>Reveal</b> on every article</td></tr>
+      <tr><th scope="row">Build</th><td>Writing your world</td><td>New articles, the outline, maps, story beats, your books, to-dos, and <b>Edit</b> on every article</td></tr>
+      <tr><th scope="row">Play</th><td>Running a session, and looking after your groups</td><td>Maps, marking story beats, your books, comments, the player view, publishing, and <b>Reveal</b> on every article</td></tr>
       <tr><th scope="row"><span class="inline-icon"><Icon name="gear" /></span> Settings</th><td>Things you rarely change</td><td>Display, groups and their links, the player site, and this page</td></tr>
     </tbody>
   </table></div>
@@ -98,6 +99,30 @@ The Count has come to the window every night, and she has started to answer him.
   <p>Beats are shared, but each group's progress is its own. They can happen in any order.</p>
 </section>
 
+<section id="help-map-dm">
+  <h2>Making and using maps</h2>
+  <p>In <b>Build</b>, open <b>Maps</b> and add a file. Almost any picture works, and so do moving maps (MP4, WebM or GIF) and Universal VTT files from map makers. About 4,000 pixels across is a good size.</p>
+  <p>Then choose <b>Add pin</b> and click the spot. A pin can have a note, a size, a color and a linked article. If its name matches an article, Genesis links them for you. Notes work like articles, so <code>{'{dm: … }'}</code> and links both work.</p>
+  <ul>
+    <li><b>Maps and pins start hidden.</b> A pin with a dashed edge is hidden from players.</li>
+    <li><b>A pin can be about one group,</b> such as "They burned this mill down". No other group ever gets it.</li>
+    <li><b>In Play,</b> reveal the map, reveal pins as they find things, and place the group's star. Moving the star shows on their page straight away. New and edited pins wait until you reveal or publish them.</li>
+  </ul>
+  <p><b>Anything drawn into the picture is shown with it.</b> Use a version without your secrets, and add those as pins.</p>
+</section>
+
+<section id="help-refs">
+  <h2>Looking things up in your books</h2>
+  <p>In <b>Build</b>, open <b>References</b> and add a PDF of a book you own. Genesis finds the creatures, items and sections in it. After that, the search box at the top finds them too, in Build and in Play.</p>
+  <p>Say your copy of the adventure has a Tarokka Deck in it, and you have an article about the one Madam Eva uses:</p>
+  <ul>
+    <li><b>To say they're the same thing,</b> edit the article and choose the book's entry under <b>In your books</b>. You'll see it at the end of the article.</li>
+    <li><b>To mention it anywhere,</b> choose <b>Book link</b>, or type <code>[[ref:Tarokka Deck]]</code>. Clicking the link opens that part of the page.</li>
+    <li><b>If a name or its edges are wrong,</b> open it and choose <b>Fix this entry</b>. Genesis is guessing from the headings, so a few will be.</li>
+  </ul>
+  <p><b>Your books never leave this computer.</b> Players see plain words where your link is. If they need the details, write them in the article in your own words.</p>
+</section>
+
 <section id="help-talk">
   <h2>Your comments and theirs</h2>
   <ul>
@@ -123,6 +148,7 @@ The Count has come to the window every night, and she has started to answer him.
 
 <section id="help-safe">
   <h2>Keeping it safe</h2>
+  <p>Your books are in the <code>references</code> folder, which isn't saved to any repository. Copy it somewhere safe yourself.</p>
   <p>The <code>world</code> folder is the only copy of your writing. Save it to its own <b>private</b> repository after each session:</p>
   <pre>cd world
 git add .

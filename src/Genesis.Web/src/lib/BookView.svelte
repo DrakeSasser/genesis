@@ -1,12 +1,16 @@
 <script lang="ts">
-  import type { Book, Item, Mode, Panel } from './api'
+  import type { Snippet } from 'svelte'
+  import type { Book, BookMap, BookPin, Item, Mode, Panel } from './api'
   import Blocks from './Blocks.svelte'
   import Icon from './Icon.svelte'
+  import PinNotes from './PinNotes.svelte'
   import { tip } from './tip'
 
-  let { book, seams, mode = 'build', group = '', open, beat, comment, counts }: { book: Book; seams: boolean
+  let { book, seams, mode = 'build', group = '', open, beat, comment, counts, pins, showPin, quiet, after }: { book: Book; seams: boolean
     /** For the DM: whether articles offer Edit or Reveal. */ mode?: Mode; /** The name of the group at the table. */ group?: string; open: (p: Panel) => void; /** Opens a story beat by id. */ beat?: (id: string) => void
-    /** Opens the comments on an article, by its anchor. Absent when there are no comments here. */ comment?: (anchor: string) => void; /** Open comments on each article. */ counts?: Map<string, number> } = $props()
+    /** Opens the comments on an article, by its anchor. Absent when there are no comments here. */ comment?: (anchor: string) => void; /** Open comments on each article. */ counts?: Map<string, number>
+    /** Map pins about each article. */ pins?: Map<string, { map: BookMap; pin: BookPin }[]>; showPin?: (map: string, pin: string) => void; quiet?: (p: BookPin) => boolean
+    /** For the DM: what else goes at the end of an article. */ after?: Snippet<[Item]> } = $props()
   const dm = $derived(book.reader === 'dm')
   const build = $derived(dm && mode === 'build')
   const play = $derived(dm && mode === 'play')
@@ -57,6 +61,8 @@
           {:else}
             <p>{#if i.runIn}<strong class="rh">{i.name}.</strong>{/if} <em class="empty">Nothing written yet.</em></p>
           {/if}
+          {#if pins?.has(i.anchor) && showPin}<PinNotes pins={pins.get(i.anchor)!} show={showPin} {quiet} />{/if}
+          {@render after?.(i)}
         </article>
       {/if}
     {:else}

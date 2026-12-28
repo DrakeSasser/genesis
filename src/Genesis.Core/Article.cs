@@ -36,6 +36,13 @@ public sealed partial class Article
     /// <summary>True only when every group knows this from the start. Anything unclear counts as hidden.</summary>
     public bool KnownToAll { get => Text("visibility") == "players"; set => Set("visibility", value ? "players" : "dm"); }
 
+    /// <summary>The entry in the DM's own books that this is, by name. Players never get it.</summary>
+    public string? Reference
+    {
+        get => Text("reference") is { Length: > 0 } r ? r : null;
+        set { if (string.IsNullOrWhiteSpace(value)) _fields.RemoveAll(f => f.Key == "reference"); else Set("reference", value.Trim()); }
+    }
+
     /// <summary>True when the name alone is a spoiler.</summary>
     public bool SecretName => Field("secret_name")?.ToString() == "true";
 

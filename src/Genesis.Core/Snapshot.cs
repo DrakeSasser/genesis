@@ -19,7 +19,7 @@ public sealed partial class WorldStore
             var temp = NewTemp();
             CopyFolder(ArticlesDir, Path.Combine(temp, "articles"));
             if (Directory.Exists(ChaptersDir)) CopyFolder(ChaptersDir, Path.Combine(temp, "chapters"));
-            foreach (var f in new[] { "outline.txt", "world.json", Path.Combine("images", "cover.svg") })
+            foreach (var f in new[] { "outline.txt", "world.json", "maps.json", Path.Combine("images", "cover.svg") })
                 if (File.Exists(Path.Combine(root, f)))
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(temp, f))!);

@@ -28,7 +28,7 @@ public sealed partial class WorldStore(string root)
     public string ImagesDir => Path.Combine(root, "images");
 
     private sealed record WorldFile(string Title);
-    private sealed record GroupFile(string Id, string Name, string[] Articles, string[] Parts, string? Link = null, Learned[]? Learned = null, string[]? Pending = null, Reached[]? Reached = null, string? Key = null);
+    private sealed record GroupFile(string Id, string Name, string[] Articles, string[] Parts, string? Link = null, Learned[]? Learned = null, string[]? Pending = null, Reached[]? Reached = null, string? Key = null, Dictionary<string, Spot>? Markers = null);
 
     public World Load()
     {
@@ -43,8 +43,9 @@ public sealed partial class WorldStore(string root)
             var images = Directory.Exists(ImagesDir) ? Directory.EnumerateFiles(ImagesDir).Select(f => Path.GetFileName(f)!).ToHashSet() : [];
             var world = new World(articles, Outline.Parse(ReadOutline().Text), chapters,
                 [.. groups.Select(g => new Reader(g.Id, g.Name, false, g.Articles.Concat(g.Pending ?? []).ToHashSet(), g.Parts.ToHashSet(), g.Link ?? "")
-                    { Key = g.Key ?? g.Id, Learned = g.Learned ?? [], Reached = g.Reached ?? [], Pending = (g.Pending ?? []).Except(g.Articles).ToHashSet() })], images, ReadTitle());
+                    { Key = g.Key ?? g.Id, Learned = g.Learned ?? [], Reached = g.Reached ?? [], Markers = g.Markers ?? [], Pending = (g.Pending ?? []).Except(g.Articles).ToHashSet() })], images, ReadTitle());
             world.Beats = ReadBeats(world);
+            world.Maps = ReadMaps();
             return world;
         }
     }
@@ -70,7 +71,8 @@ public sealed partial class WorldStore(string root)
         return File.Exists(path) ? JsonSerializer.Deserialize<WorldFile>(File.ReadAllText(path), Json)!.Title : "Untitled world";
     }
 
-    public Article SaveArticle(string id, string name, string type, bool knownToAll, string body, string version)
+    /// <param name="reference">Null leaves it as it is. Empty removes it.</param>
+    public Article SaveArticle(string id, string name, string type, bool knownToAll, string body, string version, string? reference = null)
     {
         lock (_lock)
         {
@@ -81,6 +83,7 @@ public sealed partial class WorldStore(string root)
             CheckType(type);
             var old = article.Name;
             (article.Type, article.KnownToAll, article.Body) = (type, knownToAll, Blocks.AddMissingIds(body));
+            if (reference is not null) article.Reference = reference;
             if (name != old)
             {
                 article.Name = name;
@@ -93,6 +96,7 @@ public sealed partial class WorldStore(string root)
                 if (Directory.Exists(ChaptersDir))
                     foreach (var f in Directory.EnumerateFiles(ChaptersDir, "*.md")) RewriteLinks(Article.Parse(f, File.ReadAllText(f)), f, old, name);
                 Write(OutlinePath, Outline.Rename(ReadOutline().Text, old, name));
+                if (world.Maps.Count > 0) WriteMaps([.. world.Maps.Select(m => m with { Pins = [.. m.Pins.Select(p => p with { Note = RenameLinks(p.Note, old, name) })] })]);
             }
             return Article.Parse(id, File.ReadAllText(PathOf(id)));
         }

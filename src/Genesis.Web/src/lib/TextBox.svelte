@@ -1,7 +1,7 @@
 <script lang="ts">
   import { norm } from './markdown'
 
-  let { value = $bindable(), names, label, rows = 12 }: { value: string; names: string[]; label: string; rows?: number } = $props()
+  let { value = $bindable(), names, refs = [], label, rows = 12 }: { value: string; names: string[]; /** Names of entries in the DM's books, offered after "ref:". */ refs?: string[]; label: string; rows?: number } = $props()
   let box: HTMLTextAreaElement
   let hits = $state<string[]>([])
   let at = $state(0)
@@ -56,6 +56,13 @@
 
   function suggest() {
     const m = /\[\[([^\]|\n]*)$/.exec(value.slice(0, box.selectionStart))
+    const book = m && /^ref:(.*)$/i.exec(m[1])
+    if (book) {
+      const words = norm(book[1]).split(' ').filter(Boolean)
+      hits = words.length ? refs.filter((n) => words.every((w) => (' ' + norm(n)).includes(' ' + w))).sort((a, b) => a.length - b.length).slice(0, 7).map((n) => 'ref:' + n) : []
+      at = 0
+      return
+    }
     const q = m ? norm(m[1]) : ''
     hits = m ? names.filter((n) => norm(n).includes(q)).sort((a, b) => Number(!norm(a).startsWith(q)) - Number(!norm(b).startsWith(q))).slice(0, 7) : []
     at = 0
@@ -81,10 +88,10 @@
 </script>
 
 <div class="box">
-  <textarea bind:this={box} bind:value {rows} aria-label={label} spellcheck="true" oninput={suggest} onkeydown={key} onblur={() => setTimeout(() => (hits = []), 150)}></textarea>
+  <textarea bind:this={box} bind:value {rows} aria-label={label} spellcheck="true" oninput={suggest} onkeydown={key} onblur={() => setTimeout(() => { if (document.activeElement !== box) hits = [] }, 150)}></textarea>
   {#if hits.length}
     <ul class="suggest" aria-label="Articles to link">
-      {#each hits as h, i (h)}<li><button type="button" class={{ on: i === at }} onmousedown={(e) => { e.preventDefault(); choose(h) }}>{h}</button></li>{/each}
+      {#each hits as h, i (h)}<li><button type="button" class={{ on: i === at }} onmousedown={(e) => { e.preventDefault(); choose(h) }}>{h.replace(/^ref:/, '')}</button></li>{/each}
     </ul>
   {/if}
 </div>

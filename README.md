@@ -23,6 +23,7 @@ To work on the front end with live reload: run `start.cmd`, then `npm run dev` i
 |---|---|
 | `world/` | Your world. Plain files, and the only copy. **Never committed here** |
 | `sample-world/` | A tiny invented world for new clones, examples and tests |
+| `references/` | Your own books (PDFs), and what Genesis found in them. **Never committed anywhere** |
 | `publish/` | The player site, remade each time you publish. Never committed here |
 | `src/Genesis.Core` | Reading articles, filtering, assembling the book, saving |
 | `src/Genesis.Api` | The local web server |
@@ -41,6 +42,7 @@ To work on the front end with live reload: run `start.cmd`, then `npm run dev` i
 | `groups.json` | Each player group, the articles it knows and the DM-only parts it has learned |
 | `comments.json` | Your own comments, and a copy of players' |
 | `beats.json` | The story beats, in order |
+| `maps.json`, `maps/` | Maps and their pins, and their pictures |
 | `images/` | Pictures. `cover.svg` is for everyone, `cover-dm.svg` for the DM |
 
 If you draw a new cover, use `#f7c843` for the sky, `#2b2838` for the ground and `#fff` for the city, and the Display settings will recolor it.
@@ -55,7 +57,7 @@ Click a to-do to fill it in. If exactly the same one appears elsewhere, you can 
 
 ## Source control
 
-This repo holds the app only. `.gitignore` keeps `world/` and `publish/` out. Run `test.cmd` before pushing: one check fails if a name from your world has slipped into the code or docs.
+This repo holds the app only. `.gitignore` keeps `world/`, `references/` and `publish/` out. Run `test.cmd` before pushing: one check fails if a name from your world has slipped into the code or docs.
 
 `world/` is the only copy of your writing, so back it up. The simplest way is its own **private** repo:
 
@@ -90,6 +92,27 @@ The site holds only what each group has learned. DM text is removed before the f
 
 **Without Cloudflare:** Publish still makes the `publish` folder, which you can upload to any web host as plain files.
 
+## Maps
+
+**Build > Maps** takes PNG, JPG, WebP, GIF, AVIF, BMP and SVG pictures, MP4 and WebM videos, and Universal VTT files (`.dd2vtt`, `.uvtt`, `.df2vtt`). Any shape works, up to 95 MB. About 4,000 pixels across is a good size.
+
+- **Players get a flattened copy** no more than 4,096 pixels across, so hidden layers and photo details stay on this computer.
+- **Moving maps over 25 MB** go to players as a still picture, because Cloudflare allows 25 MB for each file.
+- **TIFF, HEIC, PSD and map makers' own project files** can't be opened. Export a picture instead.
+
+Maps and pins start hidden. Show them with **Reveal** in Play, or tick who can see them and publish.
+
+## References
+
+**Build > References** takes PDFs of books you own: official ones, third-party ones and homebrew. Genesis finds the creatures, items, tables and sections in them, and you can search them from the main search box, in Build or Play.
+
+- **Link to one** with `[[ref:Name]]`, or the **Book link** button. Clicking it opens that part of the page.
+- **If an article is something from a book,** choose it under **In your books** while editing. You'll see it at the end of the article.
+- **Fix anything it got wrong** with **Fix this entry**. It guesses from headings, so some names and edges will be off.
+- **The text has to be selectable.** You can still open a scan, but you have to mark out its entries yourself.
+
+**Your books stay on this computer.** Players get plain words where a link is, and nothing else. The books are in `references/`, which is in neither repo, so back that folder up yourself if you've corrected a lot of entries.
+
 ## Comments
 
 Open **Settings > Player site** and choose **Let players comment**. You can turn it off again there. This is a one-time step that adds a small database to your Cloudflare account. The free plan covers it.
@@ -98,6 +121,6 @@ After that, anyone can select text and choose **Comment**, or use the speech bub
 
 ## Not built yet
 
-Rules lookup, the DM's version on a phone, party notes, and the block types in the spec beyond DM only, possible plot and read aloud.
+Built-in rules, the DM's version on a phone, party notes, and the block types in the spec beyond DM only, possible plot and read aloud.
 
 The app only answers on this computer. It has no login, so don't expose it to a network.

@@ -29,6 +29,18 @@
   </figure>
 </section>
 
+<section id="help-maps">
+  <h2>Maps</h2>
+  <p>When your DM shares a map, a <b>Maps</b> button appears at the top.</p>
+  <ul>
+    <li><b>Look around:</b> drag to move. Scroll, pinch or use the + and − buttons to zoom. With a keyboard, use the arrow keys, + and −, and 0 to see all of it.</li>
+    <li><b>Pins</b> mark places you know about. Choose one to read its note. Every pin is also in the list beside the map.</li>
+    <li><b>The star</b> is where your party is now.</li>
+    <li>If a pin is about something in the book, its note is at the end of that article too.</li>
+    <li>If the map moves and you'd rather it didn't, there's a button to stop it.</li>
+  </ul>
+</section>
+
 <section id="help-new">
   <h2>When you learn something new</h2>
   <p>Leave the page open while you play. When your DM reveals something, a message appears at the bottom within about half a minute. Tap it to see what's new. You don't need to reload.</p>

@@ -14,6 +14,7 @@ const markers = (html: string) =>
     .replace(/\{gap: (.*?)\}/g, '<mark>$1</mark>')
     .replace(/\{missing: (.*?)\}/g, '<button type="button" class="missing" data-tip="No article yet. Click to start one">$1</button>')
     .replace(/\{check ([a-zA-Z ]+?)\s*(\d+)\}/g, '<b>DC $2 $1 check</b>')
+    .replace(/\{ref: (.*?)\|(.*?)\}/g, (_, name: string, shown: string) => `<button type="button" class="ref" data-ref="${name.replace(/<[^>]*>/g, '')}" data-tip="Look it up in your books">${shown}</button>`)
     .replace(/\{dm:?\s*(.*?)\}/gs, '<span class="dm-inline">$1</span>')
 
 export const render = (text: string) => markers(md.render(text))
@@ -33,6 +34,7 @@ const plain = (blocks: Block[]) =>
     .join(' ')
     .replace(/!\[.*?\]\(.*?\)/g, '')
     .replace(/\[([^\]]*)\]\(#.*?\)/g, '$1')
+    .replace(/\{ref: .*?\|(.*?)\}/g, '$1')
     .replace(/\{\w+:?\s*(.*?)\}/gs, '$1')
     .replace(/[*_#]+/g, '')
     .replace(/\s+/g, ' ')
@@ -40,11 +42,13 @@ const plain = (blocks: Block[]) =>
 
 export interface Entry { anchor: string; name: string; text: string; n: string; t: string }
 
-export const buildIndex = (book: Book): Entry[] =>
-  book.chapters.flatMap((c) => [
+export const buildIndex = (book: Book): Entry[] => [
+  ...book.chapters.flatMap((c) => [
     ...(['intro', 'outro'] as const).filter((w) => c[w].length).map((w) => entry(`${w}-${c.slug}`, `${c.title}, ${w}`, plain(c[w]))),
     ...c.items.filter((i) => !i.isGroup).map((i) => entry(i.anchor, i.name, plain([{ kind: 'stats', text: '', rows: i.facts }, ...i.blocks]))),
-  ])
+  ]),
+  ...(book.maps ?? []).flatMap((m) => [entry(`map-${m.id}`, `${m.name}, map`, ''), ...m.pins.map((p) => entry(`pin-${p.id}`, `${p.name}, on ${m.name}`, plain(p.note)))]),
+]
 
 const entry = (anchor: string, name: string, text: string): Entry => ({ anchor, name, text, n: norm(name), t: norm(text) })
 

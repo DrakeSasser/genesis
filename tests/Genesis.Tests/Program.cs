@@ -519,6 +519,167 @@ Check("The DM can tell what a group has from what is still waiting", w =>
     foreach (var f in Directory.EnumerateFiles(output, "book.json", SearchOption.AllDirectories)) Lacks(File.ReadAllText(f), "\"waiting\"");
 });
 
+Check("Players get only the maps and pins they may see, and nothing about the rest", w =>
+{
+    w.Fixture();
+    var (map, pins) = w.MapFixture();
+    var p = w.Publisher(out var output);
+    string Site(string g) => File.ReadAllText(Path.Combine(output, w.Store.Load().Groups.First(x => x.Id == g).Link, "book.json"));
+    bool HasFile(string g, string f) => File.Exists(Path.Combine(output, w.Store.Load().Groups.First(x => x.Id == g).Link, f));
+
+    p.Publish(); // shown to nobody yet, so it isn't there at all
+    foreach (var s in new[] { "Isle", "Harbor", map, ".webp" }) Lacks(Site("tuesday"), s);
+
+    w.Store.SetAccess("map/" + map, ["tuesday"], []);
+    w.Store.SetAccess("pin/" + pins["Sunday den"], ["sunday"], []);
+    p.Publish();
+    var text = Site("tuesday");
+    Has(text, "Isle"); Has(text, "Harbor"); Has(text, "Boats come in.");
+    foreach (var s in new[] { "Vault", "gold is here", "Whispered on the map", "Tuesday plan", "Sunday den", "\"edit\"", "\"waiting\"", "\"picture\"", "place/town", w.MapFile, "Hidden Order](", "sunday" }) Lacks(text, s);
+    Has(text, "(#a-town)"); Has(text, "\"anchor\":\"a-town\""); // the article it is about, under the player's name for it
+    True(HasFile("tuesday", w.MapCopy) && !HasFile("tuesday", w.MapFile), "only the flattened copy is sent");
+    True(!HasFile("sunday", w.MapCopy), "and only to that group");
+    Lacks(Site("sunday"), "Isle"); // its pin alone doesn't give away the map
+    foreach (var f in Directory.EnumerateFiles(output, "*", SearchOption.AllDirectories)) Lacks(File.ReadAllText(f), "Vault");
+});
+
+Check("A pin that belongs to one group never reaches another", w =>
+{
+    w.Fixture();
+    var (map, pins) = w.MapFixture();
+    foreach (var g in new[] { "tuesday", "sunday" }) w.Store.SetAccess("map/" + map, [g], []);
+    w.Store.SetAccess("pin/" + pins["Tuesday plan"], ["tuesday", "sunday"], []); // even if the file says so
+    string Pins(string g) => string.Join(",", w.Book(g).Item2.Maps[0].Pins.Select(p => p.Name));
+    Equal("Harbor,Tuesday plan", Pins("tuesday"));
+    Equal("Harbor", Pins("sunday"));
+    var plan = w.Store.Load().Maps[0].Pins.First(p => p.Name == "Tuesday plan");
+    w.Store.UpdatePin(map, plan.Id, new(plan.Name, plan.Note, plan.X, plan.Y, plan.Size, plan.Color, null, "sunday", true)); // handed over: it starts hidden again
+    Equal("Harbor", Pins("sunday")); Equal("Harbor", Pins("tuesday"));
+    w.Store.DeletePin(map, plan.Id);
+    Lacks(File.ReadAllText(Path.Combine(w.Root, "groups.json")), plan.Id);
+});
+
+Check("Showing a map or a pin in play sends that and nothing else", w =>
+{
+    w.Fixture();
+    var (map, pins) = w.MapFixture();
+    var p = w.Publisher(out var output);
+    var r = new Revealer(w.Store, p);
+    string Site(string g) => File.ReadAllText(Path.Combine(output, w.Store.Load().Groups.First(x => x.Id == g).Link, "book.json"));
+    p.Publish();
+    Has(string.Join(" ", r.PreviewMap("tuesday", map, pins["Vault"]).Blocked), "Show them the map first");
+    Throws<InvalidEditException>(() => r.RevealMap("tuesday", map, pins["Vault"]));
+    var see = r.PreviewMap("tuesday", map, null);
+    Equal("Harbor", string.Join(",", see.Pins.Select(x => x.Name))); True(see.NewMap, "new to them");
+    Lacks(Site("tuesday"), "Isle"); // looking changes nothing
+    r.RevealMap("tuesday", map, null);
+    Has(Site("tuesday"), "Harbor"); Lacks(Site("tuesday"), "Vault"); Lacks(Site("sunday"), "Isle");
+    Has(Site("tuesday"), $"\"anchor\":\"map-{map}\""); // listed under Recently learned
+
+    var harbor = w.Store.Load().Maps[0].Pins.First(x => x.Name == "Harbor");
+    w.Store.UpdatePin(map, harbor.Id, new(harbor.Name, "HALF WRITTEN", .5, .5, "small", "#112233", null, null, true)); // an edit elsewhere on the map
+    var one = r.PreviewMap("tuesday", map, pins["Vault"]);
+    Equal("Vault", string.Join(",", one.Pins.Select(x => x.Name))); Has(one.Pins[0].Note[0].Text, "gold is here"); Lacks(one.Pins[0].Note[0].Text, "Whispered");
+    r.RevealMap("tuesday", map, pins["Vault"]);
+    Has(Site("tuesday"), "gold is here"); Lacks(Site("tuesday"), "HALF WRITTEN"); Lacks(Site("tuesday"), "Whispered on the map");
+    r.TakeBack("tuesday", new("map/" + map));
+    Lacks(Site("tuesday"), "Isle"); Lacks(Site("tuesday"), "gold is here");
+});
+
+Check("A secret name on a map stops it from going out", w =>
+{
+    w.Fixture();
+    var (map, pins) = w.MapFixture();
+    w.Store.AddPin(map, new("Lair of the hidden order", "", .1, .1, "small", "#112233", null, null, true));
+    w.Store.SetAccess("map/" + map, ["tuesday"], []);
+    var p = w.Publisher(out _);
+    True(p.Preview().First(g => g.Id == "tuesday").Blocked.Count > 0, "blocked");
+    Throws<InvalidEditException>(() => p.Publish());
+});
+
+Check("A group's marker is its own, and shows without publishing", w =>
+{
+    w.Fixture();
+    var (map, _) = w.MapFixture();
+    foreach (var g in new[] { "tuesday", "sunday" }) w.Store.SetAccess("map/" + map, [g], []);
+    var p = w.Publisher(out var output);
+    p.Publish();
+    w.Store.SetMarker(map, "tuesday", new(.25, 7));
+    p.WriteSite();
+    Equal(0, p.Preview().Sum(g => g.Changed.Count)); // it isn't an edit waiting to go out
+    string Site(string g) => File.ReadAllText(Path.Combine(output, w.Store.Load().Groups.First(x => x.Id == g).Link, "book.json"));
+    Has(Site("tuesday"), "\"x\":0.25,\"y\":1"); Lacks(Site("sunday"), "0.25");
+    Equal(1, w.Book("dm").Item2.Maps[0].Markers.Count);
+    w.Store.SetMarker(map, "tuesday", null);
+    Equal(0, w.Book("tuesday").Item2.Maps[0].Markers.Count);
+});
+
+Check("Only real pictures are kept, whatever they are called", w =>
+{
+    string Keep(byte[] b) => w.Store.KeepMapFile(new MemoryStream(b), default).GetAwaiter().GetResult();
+    byte[] T(string s) => System.Text.Encoding.Latin1.GetBytes(s);
+    foreach (var (bytes, kind) in new[] { ("\x89PNG\r\n", "png"), ("GIF89a", "gif"), ("RIFF1234WEBPVP8 ", "webp"), ("1234ftypavif", "avif"), ("1234ftypisom", "mp4"), ("\x1A\x45\xDF\xA3", "webm"), ("<?xml?>\n<svg>", "svg") })
+        Has(Keep(T(bytes)), "." + kind);
+    foreach (var bad in new[] { "<html><script>", "MZ program", "1234ftypheic", "" }) Throws<InvalidEditException>(() => Keep(T(bad)));
+    True(Directory.EnumerateFiles(w.Store.MapsDir, "*.tmp").Count() == 0, "nothing left behind");
+    var svg = Keep(T("<svg>")); var png = Keep(T("\x89PNG\r\n"));
+    foreach (var bad in new MapPicture[] { new(svg, svg, null, 10, 10), new("../world.json", png, null, 10, 10), new("00000000000000000000.png", png, null, 10, 10) })
+        Throws<InvalidEditException>(() => w.Store.AddMap("M", bad, false)); // players never get a drawing's source
+});
+
+Check("Renaming an article updates the pins that link to it", w =>
+{
+    w.Fixture();
+    w.MapFixture();
+    var town = w.Get("place/town");
+    w.Store.SaveArticle(town.Id, "Port", town.Type, false, town.Body, town.Version);
+    Has(w.Store.Load().Maps[0].Pins.First(p => p.Name == "Harbor").Note, "[[Port]]");
+});
+
+Check("Nothing from the DM's books reaches players", w =>
+{
+    w.Fixture();
+    var refs = new ReferenceStore(Path.Combine(w.Root, "references"));
+    var id = refs.KeepFile(new MemoryStream("%PDF-1.7 not really"u8.ToArray()), default).GetAwaiter().GetResult();
+    refs.SaveBook(id, "The Costly Tome", 10, 0, [new("", "Lyre of Testing", "item", [new(3, .1, .1, .4, .2)], "Printed words from the tome.")]);
+    var town = w.Get("place/town");
+    w.Store.SaveArticle(town.Id, town.Name, town.Type, false, "Hear the [[ref:Lyre of Testing|old lyre]], or a [[ref:Lyre of Testing]].", town.Version, "Lyre of Testing");
+    Has(w.Text("dm"), "{ref: Lyre of Testing|old lyre}"); Has(w.Text("dm"), "\"Reference\":\"Lyre of Testing\"");
+    var (map, _) = w.MapFixture();
+    w.Store.AddPin(map, new("Shop", "Sells the [[ref:Lyre of Testing|lyre]].", .1, .1, "small", "#112233", null, null, true));
+    w.Store.SetAccess("map/" + map, ["tuesday"], []);
+    w.Publisher(out var output).Publish();
+    var all = string.Join("\n", Directory.EnumerateFiles(output, "*", SearchOption.AllDirectories).Select(File.ReadAllText));
+    Has(all, "Hear the old lyre, or a Lyre of Testing."); Has(all, "Sells the lyre.");
+    foreach (var s in new[] { "ref:", "Costly Tome", "Printed words", "\"reference\"", id }) Lacks(all, s);
+    foreach (var f in Directory.EnumerateFiles(Path.Combine(w.Root, ".published"), "*", SearchOption.AllDirectories)) Lacks(File.ReadAllText(f), "Printed words");
+    Has(File.ReadAllText(Path.Combine(repo, ".gitignore")), "/references/");
+});
+
+Check("Entries can be found by name or words, corrected, and still linked by an old name", w =>
+{
+    var refs = new ReferenceStore(Path.Combine(w.Root, "references"));
+    string Keep(string s) => refs.KeepFile(new MemoryStream(System.Text.Encoding.Latin1.GetBytes(s)), default).GetAwaiter().GetResult();
+    Throws<InvalidEditException>(() => Keep("MZ not a book"));
+    var id = Keep("%PDF-1.4 a");
+    Equal(id, Keep("%PDF-1.4 a")); // the same file is the same book
+    Equal(0, refs.Books().Count); // not listed until it has been read
+    RefArea a = new(3, .1, .1, .4, .2);
+    refs.SaveBook(id, "Tome", 10, 1, [new("", "Lyer", "item", [a], "It sings, and\n\nthe sirens answer."), new("", "Long one", "section", [a], "Much is said of how the sirens answer when called upon in verse.")]);
+    Equal("Lyer,Long one", string.Join(",", refs.Search("SIRENS answer").Select(h => h.Name)));
+    Equal(1, refs.Search("sings and the").Count); // across a paragraph break
+    Equal(0, refs.Search("...").Count);
+    var e = refs.Entry(id, "e-1");
+    refs.SaveEntry(id, e with { Name = "Lyre [of] {Sirens}|" });
+    Equal("Lyre of Sirens", refs.Entry(id, "e-1").Name); Equal("Lyer", string.Join(",", refs.Entry(id, "e-1").Aliases!));
+    Equal("e-3", refs.SaveEntry(id, new("", "New", "table", [a], "")));
+    refs.DeleteEntry(id, "e-2"); Equal(2, refs.Book(id).Entries.Count);
+    foreach (var bad in new RefEntry[] { new("", "", "item", [a], ""), new("", "X", "nonsense", [a], ""), new("", "X", "item", [], ""), new("", "X", "item", [a with { Page = 10 }], ""), new("", "X", "item", [a with { W = 2 }], "") })
+        Throws<InvalidEditException>(() => refs.SaveEntry(id, bad));
+    foreach (var bad in new[] { "../world", "r-1", "" }) Throws<KeyNotFoundException>(() => refs.FileOf(bad));
+    refs.DeleteBook(id); Equal(0, refs.Books().Count);
+});
+
 Check("Comments are matched to what each group can read", w =>
 {
     w.Fixture();
@@ -708,6 +869,24 @@ internal sealed class TestWorld : IDisposable
         File("articles/person/stray.md", Page("Stray", "person", "{todo: Lost}"));
         File("chapters/one.md", "---\nname: \"One\"\ntype: \"chapter\"\nvisibility: \"dm\"\n---\n\n# Intro\n\nMeet {todo: Mayor}.\n\n# Outro\n\nGoodbye, {todo: Mayor}.\n");
         File("outline.txt", "# One\nTown\n  Rook\nHidden Order\n");
+    }
+
+    public string MapFile { get; private set; } = "";
+    public string MapCopy { get; private set; } = "";
+
+    /// <summary>A map with a pin of every kind. Shown to nobody.</summary>
+    public (string Map, Dictionary<string, string> Pins) MapFixture()
+    {
+        string Keep(string s) => Store.KeepMapFile(new MemoryStream(System.Text.Encoding.Latin1.GetBytes(s)), default).GetAwaiter().GetResult();
+        (MapFile, MapCopy) = (Keep("<svg>hidden layer</svg>"), Keep("RIFF1234WEBPVP8 flat"));
+        var map = Store.AddMap("Isle", new(MapFile, MapCopy, null, 2000, 1000), false);
+        var pins = new Dictionary<string, string>();
+        void Pin(string name, string note, string? article, string? group, bool all) => pins[name] = Store.AddPin(map, new(name, note, .3, .4, "medium", "#A03030", article, group, all));
+        Pin("Harbor", "Boats come in. See [[Town]] and [[Hidden Order|them]].", "place/town", null, true);
+        Pin("Vault", "The gold is here. {dm: Whispered on the map}", null, null, false);
+        Pin("Tuesday plan", "They mean to rob it.", null, "tuesday", false);
+        Pin("Sunday den", "Where they sleep.", null, "sunday", false);
+        return (map, pins);
     }
 
     /// <summary>Replaces the world with a tiny one that has one of every kind of hiding place.</summary>

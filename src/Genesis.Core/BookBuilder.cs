@@ -6,16 +6,17 @@ namespace Genesis.Core;
 public sealed record BookBlock(string Kind, string Text, IReadOnlyList<Fact>? Rows = null, int? Index = null, IReadOnlyList<string>? KnownBy = null);
 public sealed record Fact(string Label, string Value);
 /// <param name="Beats">For the DM: the story beats that happen in this article.</param>
+/// <param name="Reference">For the DM: the entry in their own books that this is.</param>
 /// <param name="Waiting">For the DM: which of the groups in KnownBy only get it at the next publish.</param>
 public sealed record BookItem(string? Id, string Anchor, string Name, int Depth, bool IsGroup, bool RunIn, bool Lead, int Words,
-    IReadOnlyList<string> KnownBy, IReadOnlyList<Fact> Facts, IReadOnlyList<BookBlock> Blocks, IReadOnlyList<NamedId>? Beats = null, IReadOnlyList<string>? Waiting = null);
+    IReadOnlyList<string> KnownBy, IReadOnlyList<Fact> Facts, IReadOnlyList<BookBlock> Blocks, IReadOnlyList<NamedId>? Beats = null, IReadOnlyList<string>? Waiting = null, string? Reference = null);
 
 /// <summary>One reveal, newest first on the player's page.</summary>
 public sealed record RecentItem(string Anchor, string Name, DateTimeOffset When, IReadOnlyList<BookBlock> Blocks);
 public sealed record BookChapter(string Slug, int Number, string Title, IReadOnlyList<BookBlock> Intro, IReadOnlyList<BookBlock> Outro, IReadOnlyList<BookItem> Items);
 public sealed record NamedId(string Id, string Name);
 public sealed record Book(string Title, string? Cover, string Reader, IReadOnlyList<NamedId> Readers, IReadOnlyList<BookChapter> Chapters,
-    IReadOnlyList<NamedId> Unplaced, IReadOnlyList<string> Problems, IReadOnlyList<RecentItem> Recent);
+    IReadOnlyList<NamedId> Unplaced, IReadOnlyList<string> Problems, IReadOnlyList<RecentItem> Recent, IReadOnlyList<BookMap> Maps);
 
 /// <summary>Assembles small articles into one book for one reader, smoothing the joins on the way.</summary>
 public static partial class BookBuilder
@@ -60,7 +61,7 @@ public static partial class BookBuilder
                 return new BookItem(a.Id, Anchor(a.Id), a.Name, n.Node.Depth, false, runIn, lead, a.WordCount,
                     reader.IsDm ? [.. world.Groups.Where(g => g.Knows(n.Article)).Select(g => g.Name)] : [],
                     [.. a.Facts.Select(f => new Fact(f.Label, SmoothText(f.Value, world, readable, reader)))], blocks, reader.IsDm && world.Beats.Where(b => b.Place == n.Article.Id).Select(b => new NamedId(b.Id, b.Name)).ToList() is { Count: > 0 } beats ? beats : null,
-                    reader.IsDm && world.Groups.Where(g => g.Knows(n.Article) && !g.Live.Knows(n.Article)).Select(g => g.Name).ToList() is { Count: > 0 } waiting ? waiting : null);
+                    reader.IsDm && world.Groups.Where(g => g.Knows(n.Article) && !g.Live.Knows(n.Article)).Select(g => g.Name).ToList() is { Count: > 0 } waiting ? waiting : null, reader.IsDm ? n.Article.Reference : null);
             }).ToList();
 
             var showEdges = reader.IsDm || edges.Article.KnownToAll;
@@ -68,6 +69,7 @@ public static partial class BookBuilder
             chapters.Add(new(slug, chapters.Count + 1, chapter.Title, Edge(edges.Intro), Edge(edges.Outro), items));
         }
 
+        var maps = MapsFor(world, reader, readable);
         if (reader.IsDm)
             foreach (var a in world.Articles)
             {
@@ -75,10 +77,10 @@ public static partial class BookBuilder
                 Blocks.Split(a.Body, found);
                 problems.AddRange(found.Select(p => $"{a.Name}: {p}"));
             }
-        else problems.AddRange(Leaks(world, readable, chapters));
+        else problems.AddRange(Leaks(world, readable, chapters, maps));
 
         var unplaced = reader.IsDm ? world.Articles.Where(a => !placed.Contains(a.Id)).Select(a => new NamedId(a.Id, a.Name)).ToList() : [];
-        return new(world.Title, world.Cover(reader), reader.Id, [.. world.Readers.Select(r => new NamedId(r.Id, r.Name))], chapters, unplaced, problems, Recent(world, reader, readable, placed));
+        return new(world.Title, world.Cover(reader), reader.Id, [.. world.Readers.Select(r => new NamedId(r.Id, r.Name))], chapters, unplaced, problems, Recent(world, reader, readable, placed), maps);
     }
 
     private const int RecentReveals = 5;
@@ -90,6 +92,13 @@ public static partial class BookBuilder
         foreach (var reveal in reader.Learned.GroupBy(l => l.When).OrderByDescending(g => g.Key).Take(RecentReveals))
             foreach (var l in reveal.Where(l => l.Part is not null || !reveal.Any(o => o.Article == l.Article && o.Part is not null)))
             {
+                if (world.Maps.FirstOrDefault(m => l.Article == m.Key || m.Pins.Any(p => l.Article == p.Key)) is { } map)
+                {
+                    var pin = map.Pins.FirstOrDefault(p => l.Article == p.Key);
+                    if (pin is null ? !Maps.Sees(reader, map) : !Maps.Sees(reader, map, pin)) continue;
+                    result.Add(new(pin is null ? "map-" + map.Id : "pin-" + pin.Id, pin?.Name ?? map.Name, l.When, pin is null ? [] : Note(pin, world, readable, reader)));
+                    continue;
+                }
                 if (!readable.TryGetValue(l.Article, out var a) || !placed.Contains(a.Id)) continue;
                 var blocks = l.Part is null ? a.Blocks.Where(b => b.Kind == BlockKind.Text).Take(1).Select(FirstParagraph)
                     : reader.Parts.Contains($"{l.Article}#{l.Part}") ? ReadingFilter.Part(reader, world.ById(l.Article)!, l.Part) : [];
@@ -98,16 +107,39 @@ public static partial class BookBuilder
         return result;
     }
 
+    /// <summary>The maps this reader has, with only the pins they may see. A pin's note is filtered like an article.</summary>
+    private static List<BookMap> MapsFor(World world, Reader reader, Dictionary<string, ReadableArticle> readable) =>
+        [.. world.Maps.Where(m => Maps.Sees(reader, m)).Select(m =>
+        {
+            var pins = m.Pins.Where(p => Maps.Sees(reader, m, p)).Select(p =>
+            {
+                var article = p.Article is not null && readable.TryGetValue(p.Article, out var a) ? a : null;
+                var pin = new BookPin(p.Id, p.Name, p.X, p.Y, p.Size, p.Color, Note(p, world, readable, reader), article is null ? null : Anchor(article.Id), article?.Name);
+                return !reader.IsDm ? pin : pin with
+                {
+                    Edit = new(p.Name, p.Note, p.X, p.Y, p.Size, p.Color, p.Article, p.Group, p.KnownToAll),
+                    KnownBy = Who(world, g => p.Group is null ? p.KnownToAll || g.Articles.Contains(p.Key) : p.Group == g.Id && g.Articles.Contains(p.Key)),
+                    Waiting = Who(world, g => g.Pending.Contains(p.Key)),
+                };
+            }).ToList();
+            var markers = (reader.IsDm ? world.Groups : [reader]).Where(g => g.Markers.ContainsKey(m.Id)).Select(g => new BookMarker(g.Id, g.Name, g.Markers[m.Id].X, g.Markers[m.Id].Y)).ToList();
+            var map = new BookMap(m.Id, m.Name, reader.IsDm && (m.Picture.Still is not null || Math.Max(m.Picture.Width, m.Picture.Height) <= 8192) ? m.Picture.File : m.Picture.Copy, m.Picture.Still, m.Picture.Width, m.Picture.Height, pins, markers);
+            return !reader.IsDm ? map : map with { KnownToAll = m.KnownToAll, KnownBy = Who(world, g => Maps.Sees(g, m)), Waiting = Who(world, g => g.Pending.Contains(m.Key)), Picture = m.Picture };
+        })];
+
+    private static List<string> Who(World world, Func<Reader, bool> which) => [.. world.Groups.Where(which).Select(g => g.Id)];
+    private static List<BookBlock> Note(MapPin p, World world, Dictionary<string, ReadableArticle> readable, Reader reader) => Smooth(ReadingFilter.Text(reader, p.Key, p.Note), world, readable, reader);
+
     private static Block FirstParagraph(Block b) =>
         b with { Text = b.Text.Split("\n\n").FirstOrDefault(p => p.Trim().Length > 0 && !ListOrHeadingPattern().IsMatch(p.TrimStart())) ?? "" };
 
     public static string Anchor(string id) => id.Replace('/', '-');
 
     /// <summary>Names that are spoilers in themselves, found in text this group can read.</summary>
-    private static IEnumerable<string> Leaks(World world, Dictionary<string, ReadableArticle> readable, List<BookChapter> chapters)
+    private static IEnumerable<string> Leaks(World world, Dictionary<string, ReadableArticle> readable, List<BookChapter> chapters, List<BookMap> maps)
     {
-        var all = string.Join('\n', chapters.SelectMany(c => c.Intro.Concat(c.Outro).Concat(c.Items.SelectMany(i => i.Blocks)))
-            .SelectMany(b => (b.Rows ?? []).Select(r => $"{r.Label} {r.Value}").Prepend(b.Text)));
+        var all = string.Join('\n', chapters.SelectMany(c => c.Intro.Concat(c.Outro).Concat(c.Items.SelectMany(i => i.Blocks))).Concat(maps.SelectMany(m => m.Pins).SelectMany(p => p.Note))
+            .SelectMany(b => (b.Rows ?? []).Select(r => $"{r.Label} {r.Value}").Prepend(b.Text)).Concat(maps.SelectMany(m => m.Pins.Select(p => p.Name).Prepend(m.Name))));
         foreach (var a in world.Articles.Where(a => a.SecretName && !readable.ContainsKey(a.Id)))
             foreach (var name in a.Aliases.Prepend(a.Name))
                 if (Regex.IsMatch(all, $@"(?<!\w){Regex.Escape(name)}(?!\w)", RegexOptions.IgnoreCase))
@@ -155,6 +187,12 @@ public static partial class BookBuilder
             var target = m.Groups[2].Value.Trim();
             var shown = m.Groups[3].Success ? m.Groups[3].Value.Trim() : target;
             var rule = RulePattern().Match(target);
+            if (target.StartsWith("ref:")) // a place in the DM's own books. Players get the words, with nothing to say it was a link
+            {
+                var entry = target[4..].Trim();
+                if (!m.Groups[3].Success) shown = entry;
+                return the + (reader.IsDm ? $"{{ref: {entry}|{shown}}}" : shown);
+            }
             if (rule.Success) return the + (m.Groups[3].Success ? shown : rule.Groups[1].Value.Replace('-', ' '));
             if (the.Length > 0 && shown.StartsWith("The ")) shown = shown[4..]; // "the The Gull and Anchor"
             var article = world.Find(target);

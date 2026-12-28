@@ -17,6 +17,12 @@ public sealed record OtherChange(string Group, IReadOnlyList<string> Articles);
 public sealed record RevealPreview(IReadOnlyList<RevealItem> Items, IReadOnlyList<RevealItem> Known, IReadOnlyList<RevealItem> Undo, IReadOnlyList<Shown> Shown,
     IReadOnlyList<Mention> Mentions, IReadOnlyList<OtherChange> Others, IReadOnlyList<string> Notes, IReadOnlyList<string> Blocked);
 
+/// <summary>What showing a map or a pin would do.</summary>
+/// <param name="Pins">What the group will newly see on the map.</param>
+/// <param name="Names">Things those notes name that the group hasn't learned.</param>
+/// <param name="Others">Other groups whose map would change too.</param>
+public sealed record MapPreview(string Name, bool NewMap, IReadOnlyList<BookPin> Pins, IReadOnlyList<string> Names, IReadOnlyList<string> Others, IReadOnlyList<string> Blocked);
+
 /// <summary>Shows a group something new, after showing the DM exactly what that means.</summary>
 public sealed partial class Revealer(WorldStore store, Publisher publisher)
 {
@@ -60,6 +66,67 @@ public sealed partial class Revealer(WorldStore store, Publisher publisher)
             publisher.WriteSite();
             return true;
         }
+    }
+
+    public MapPreview PreviewMap(string groupId, string mapId, string? pinId)
+    {
+        lock (_lock)
+        {
+            var (preview, draft) = WorkMap(groupId, mapId, pinId);
+            if (draft is not null) Directory.Delete(draft, true);
+            return preview;
+        }
+    }
+
+    /// <summary>Shows a group a map, or one pin on a map it has.</summary>
+    public bool RevealMap(string groupId, string mapId, string? pinId)
+    {
+        lock (_lock)
+        {
+            var (preview, draft) = WorkMap(groupId, mapId, pinId);
+            if (preview.Blocked.Count > 0)
+            {
+                if (draft is not null) Directory.Delete(draft, true);
+                throw new InvalidEditException(string.Join(" ", preview.Blocked));
+            }
+            store.Learn(groupId, [new(pinId is null ? "map/" + mapId : "pin/" + pinId)], DateTimeOffset.UtcNow);
+            if (draft is null) return false;
+            store.UseSnapshot(draft);
+            publisher.WriteSite();
+            return true;
+        }
+    }
+
+    private (MapPreview Preview, string? Draft) WorkMap(string groupId, string mapId, string? pinId)
+    {
+        var live = store.Load();
+        live = live.With([.. live.Groups.Select(g => g.Live)]);
+        var group = live.Groups.FirstOrDefault(g => g.Id == groupId) ?? throw new InvalidEditException("That group no longer exists.");
+        var map = live.Maps.FirstOrDefault(m => m.Id == mapId) ?? throw new KeyNotFoundException(mapId);
+        var pin = pinId is null ? null : map.Pins.FirstOrDefault(p => p.Id == pinId) ?? throw new KeyNotFoundException(pinId);
+        if (pin?.Group is not null && pin.Group != groupId) throw new InvalidEditException("That pin belongs to another group.");
+
+        var before = store.HasSnapshot ? store.Snapshot.Load().With(live.Groups) : live;
+        if (pin is not null && !(before.Maps.FirstOrDefault(m => m.Id == mapId) is { } theirs && Maps.Sees(group, theirs)))
+            return (new(pin.Name, false, [], [], [], [$"{group.Name} can't see this map yet. Show them the map first."]), null);
+
+        var draft = store.HasSnapshot ? store.DraftSnapshot([]) : null;
+        if (draft is not null) new WorldStore(draft).BringMap(map, pin);
+        var later = group with { Articles = group.Articles.Append(pin?.Key ?? map.Key).ToHashSet() };
+        var after = (draft is null ? live : new WorldStore(draft).Load()).With([.. live.Groups.Select(g => g.Id == groupId ? later : g)]);
+
+        BookMap? Theirs(World w, Reader r) => BookBuilder.Build(w, r).Maps.FirstOrDefault(m => m.Id == mapId);
+        static string Text(BookPin p) => $"{p.Name}|{p.X}|{p.Y}|{p.Size}|{p.Color}|{string.Join('|', p.Note.Select(b => b.Text))}";
+        static string Whole(BookMap? m) => m is null ? "" : m.Name + m.File + string.Join('\n', m.Pins.Select(Text));
+        var was = Theirs(before, group);
+        var book = BookBuilder.Build(after, later);
+        var now = book.Maps.First(m => m.Id == mapId);
+        var seen = (was?.Pins ?? []).Select(Text).ToHashSet();
+        var pins = now.Pins.Where(p => !seen.Contains(Text(p))).ToList();
+        var words = string.Join('\n', pins.SelectMany(p => p.Note.Select(b => b.Text).Prepend(p.Name)));
+        var names = after.Articles.Where(a => !later.Knows(a) && a.Aliases.Prepend(a.Name).Any(n => Names(words, n, a.SecretName))).Select(a => a.Name).ToList();
+        var others = live.Groups.Where(g => g.Id != groupId && Whole(Theirs(before, g)) != Whole(Theirs(after, g))).Select(g => g.Name).ToList();
+        return (new(pin?.Name ?? now.Name, was is null, pins, names, others, book.Problems), draft);
     }
 
     private (RevealPreview Preview, string? Draft) Work(string groupId, IReadOnlyList<RevealItem> asked)

@@ -62,6 +62,11 @@ public sealed partial class Publisher(WorldStore store, string playerApp, string
     /// <summary>The player page, for a page with its assets at the given address.</summary>
     public string PlayerPage(string assets) => File.ReadAllText(Path.Combine(playerApp, "player.html")).Replace("./assets/", assets);
 
+    /// <summary>The pictures a player's page needs for its maps.</summary>
+    public static IEnumerable<string> MapFiles(Book book) => book.Maps.SelectMany(m => new[] { m.File, m.Still }).OfType<string>().Distinct();
+
+    public string MapsDir => store.MapsDir;
+
     public static string ToJson(Book book) => JsonSerializer.Serialize(book, Json);
 
     private void CheckFolder()
@@ -141,6 +146,7 @@ public sealed partial class Publisher(WorldStore store, string playerApp, string
             Write(Path.Combine(group.Link, "index.html"), html);
             Write(Path.Combine(group.Link, "book.json"), ToJson(book));
             if (book.Cover is not null) Copy(Path.Combine(source.ImagesDir, book.Cover), Path.Combine(group.Link, book.Cover));
+            foreach (var f in MapFiles(book)) Copy(Path.Combine(store.MapsDir, f), Path.Combine(group.Link, f)); // never changed in place, so there's one copy for the live and published worlds
         }
     }
 
@@ -179,8 +185,13 @@ public sealed partial class Publisher(WorldStore store, string playerApp, string
                 Facts = [.. i.Facts.Select(f => f with { Value = Links(f.Value) })],
             })],
         }).ToList();
-        var recent = book.Recent.Select(x => x with { Anchor = anchors[x.Anchor], Blocks = Fix(x.Blocks) }).ToList();
-        return book with { Reader = "player", Readers = [], Chapters = chapters, Unplaced = [], Recent = recent }; // Problems stay, and stop the publish
+        var recent = book.Recent.Select(x => x with { Anchor = anchors.GetValueOrDefault(x.Anchor, x.Anchor), Blocks = Fix(x.Blocks) }).ToList();
+        var maps = book.Maps.Select(m => m with
+        {
+            Pins = [.. m.Pins.Select(p => p with { Note = Fix(p.Note), Anchor = p.Anchor is null ? null : anchors.GetValueOrDefault(p.Anchor) })],
+            Markers = [.. m.Markers.Select(k => k with { Group = "" })],
+        }).ToList();
+        return book with { Reader = "player", Readers = [], Chapters = chapters, Unplaced = [], Recent = recent, Maps = maps }; // Problems stay, and stop the publish
     }
 
     private GroupPreview Compare(World world, Reader group, Book book)
@@ -202,6 +213,11 @@ public sealed partial class Publisher(WorldStore store, string playerApp, string
             if (c.Intro.Count > 0) result[$"{c.Title} (intro)"] = JsonSerializer.Serialize(c.Intro);
             if (c.Outro.Count > 0) result[$"{c.Title} (outro)"] = JsonSerializer.Serialize(c.Outro);
             foreach (var i in c.Items.Where(i => !i.IsGroup)) result[i.Name] = JsonSerializer.Serialize((object[])[i.Facts, i.Blocks]);
+        }
+        foreach (var m in book?.Maps ?? [])
+        {
+            var name = result.ContainsKey($"{m.Name} (map)") ? $"{m.Name} (map {m.Id})" : $"{m.Name} (map)";
+            result[name] = JsonSerializer.Serialize(m with { Markers = [] }); // where a group is goes out by itself
         }
         return result;
     }

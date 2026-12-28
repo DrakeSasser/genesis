@@ -1,3 +1,4 @@
+import type { Area, RefKind } from './findentries'
 import type { CommentsState, Thread } from './comments.svelte'
 
 export interface NamedId { id: string; name: string }
@@ -9,13 +10,35 @@ export interface Item {
   id: string | null; anchor: string; name: string; depth: number; isGroup: boolean; runIn: boolean; lead: boolean; words: number
   knownBy: string[]; facts: Fact[]; blocks: Block[]; /** Story beats that happen here. */ beats?: NamedId[] | null
   /** Groups in `knownBy` that only get it at the next publish. */ waiting?: string[] | null
+  /** The entry in the DM's books that this is. */ reference?: string | null
 }
 export interface Chapter { slug: string; number: number; title: string; intro: Block[]; outro: Block[]; items: Item[] }
+export interface MapPicture { file: string; /** What players get. */ copy: string; /** One frame of a moving map. */ still: string | null; width: number; height: number }
+export type PinSize = 'small' | 'medium' | 'large'
+/** Places are parts of the map's width and height, from 0 to 1. */
+export interface PinEdit { name: string; note: string; x: number; y: number; size: PinSize; color: string; article: string | null; /** The only group it is about. */ group: string | null; knownToAll: boolean }
+export interface BookPin {
+  id: string; name: string; x: number; y: number; size: PinSize; color: string; note: Block[]; /** The article it is about. */ anchor?: string | null; anchorName?: string | null
+  /** For the DM. */ edit?: PinEdit | null; /** Ids of groups that can see it. */ knownBy?: string[] | null; /** Of those, the ones that get it at the next publish. */ waiting?: string[] | null
+}
+export interface BookMarker { group: string; name: string; x: number; y: number }
+export interface BookMap {
+  id: string; name: string; file: string; still?: string | null; width: number; height: number; pins: BookPin[]; markers: BookMarker[]
+  knownToAll?: boolean; knownBy?: string[] | null; waiting?: string[] | null; picture?: MapPicture | null
+}
+/** An entry in one of the DM's books, without its text. Pages count from 0, as the file does. */
+export interface RefName { id: string; name: string; kind: RefKind; page: number; start: string; aliases?: string[] | null }
+/** `offset` is how far the printed page numbers are behind the file's. */
+export interface RefBook { id: string; name: string; pages: number; offset: number; entries: RefName[] }
+export interface RefEntry { id: string; name: string; kind: RefKind; areas: Area[]; text: string }
+export interface RefHit { book: string; entry: string; name: string; kind: RefKind; page: number; before: string; match: string; after: string }
+export interface MapPreview { name: string; newMap: boolean; pins: BookPin[]; names: string[]; others: string[]; blocked: string[] }
 export interface Book {
+  maps: BookMap[]
   title: string; cover: string | null; reader: string; readers: NamedId[]; chapters: Chapter[]
   unplaced: NamedId[]; problems: string[]; recent: RecentItem[]
 }
-export interface Article { id: string; name: string; type: string; knownToAll: boolean; groups: string[]; body: string; version: string }
+export interface Article { id: string; name: string; type: string; knownToAll: boolean; groups: string[]; body: string; version: string; reference?: string | null }
 export interface ChapterText { title: string; intro: string; outro: string; knownToAll: boolean; version: string }
 export interface GroupPreview {
   id: string; name: string; link: string; articles: number; published: boolean
@@ -84,6 +107,15 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   return r.json()
 }
 
+/** Sends a file as it is. */
+async function send(path: string, type: string, data: Blob) {
+  let r: Response
+  try { r = await fetch('/api/' + path, { method: 'PUT', headers: { 'Content-Type': type }, body: data }) } catch { throw new ApiError("The file couldn't be sent. Is the Genesis window still open?", 0) }
+  const said = await r.json().catch(() => null)
+  if (!r.ok) throw new ApiError(said?.message ?? `Error ${r.status}`, r.status)
+  return said
+}
+
 export const api = {
   book: () => call<Book>('GET', 'book'),
   names: () => call<NamedId[]>('GET', 'names'),
@@ -91,7 +123,7 @@ export const api = {
   article: (id: string) => call<Article>('GET', 'articles/' + id),
   /** `had` is who could see it when it was opened. */
   saveArticle: ({ groups, ...a }: Article, had: string[]) =>
-    call<{ article: Article; filled: Replaced[] }>('PUT', 'articles/' + a.id, { ...a, show: groups.filter((g) => !had.includes(g)), hide: had.filter((g) => !groups.includes(g)) }),
+    call<{ article: Article; filled: Replaced[] }>('PUT', 'articles/' + a.id, { ...a, reference: a.reference ?? '', show: groups.filter((g) => !had.includes(g)), hide: had.filter((g) => !groups.includes(g)) }),
   createArticle: (a: { name: string; type: string; after?: string; chapter?: string; knownToAll: boolean; groups: string[] }) => call<Article>('POST', 'articles', a),
   chapter: (slug: string) => call<ChapterText>('GET', 'chapters/' + slug),
   saveChapter: (slug: string, c: ChapterText) => call<{ chapter: ChapterText; filled: Replaced[] }>('PUT', 'chapters/' + slug, c),
@@ -124,5 +156,23 @@ export const api = {
   renameGroup: (id: string, name: string) => call<{ id: string }>('PUT', 'groups/' + id, { name }),
   deleteGroup: (id: string) => call<{ published: boolean }>('DELETE', 'groups/' + id),
   newLink: (id: string) => call<{ published: boolean }>('POST', `groups/${id}/link`, { yes: true }),
+  /** Sends a picture or video as it is, and gets back the name it is kept under. */
+  mapFile: async (data: Blob) => (await send('maps/files', 'application/x-genesis-map', data)).file as string,
+  references: () => call<RefBook[]>('GET', 'references'),
+  reference: (book: string, entry: string) => call<RefEntry>('GET', `references/${book}/entries/${entry}`),
+  searchReferences: (q: string) => call<RefHit[]>('GET', 'references/search?q=' + encodeURIComponent(q)),
+  referenceFile: async (data: Blob) => (await send('references/file', 'application/x-genesis-reference', data)).id as string,
+  saveReference: (id: string, b: { name: string; pages: number; offset: number; entries: Omit<RefEntry, 'id'>[] }) => call<{ id: string }>('PUT', 'references/' + id, { ...b, entries: b.entries.map(({ name, kind, areas, text }) => ({ id: '', name, kind, areas, text })) }),
+  renameReference: (id: string, name: string) => call<{ id: string }>('PUT', `references/${id}/name`, { name }),
+  deleteReference: (id: string) => call<{ id: string }>('DELETE', 'references/' + id),
+  saveRefEntry: (book: string, id: string | undefined, e: Omit<RefEntry, 'id'>) => call<{ id: string }>(id ? 'PUT' : 'POST', `references/${book}/entries${id ? '/' + id : ''}`, { id: id ?? '', ...e }),
+  deleteRefEntry: (book: string, id: string) => call<{ id: string }>('DELETE', `references/${book}/entries/${id}`),
+  saveMap: (id: string | undefined, m: { name: string; picture: MapPicture; knownToAll: boolean; show: string[]; hide: string[] }) => call<{ id: string }>(id ? 'PUT' : 'POST', 'maps' + (id ? '/' + id : ''), m),
+  deleteMap: (id: string) => call<{ id: string }>('DELETE', 'maps/' + id),
+  savePin: (map: string, id: string | undefined, pin: PinEdit, show: string[], hide: string[]) => call<{ id: string }>(id ? 'PUT' : 'POST', `maps/${map}/pins${id ? '/' + id : ''}`, { pin, show, hide }),
+  deletePin: (map: string, id: string) => call<{ id: string }>('DELETE', `maps/${map}/pins/${id}`),
+  moveMarker: (map: string, group: string, at: { x: number; y: number } | null) => call<{ published: boolean }>('POST', `maps/${map}/marker`, { group, at }),
+  mapPreview: (group: string, map: string, pin?: string) => call<MapPreview>('POST', 'maps/reveal/preview', { group, map, pin }),
+  revealMap: (group: string, map: string, pin?: string) => call<{ published: boolean }>('POST', 'maps/reveal', { group, map, pin }),
   saveOutline: (o: OutlineText) => call<OutlineText>('PUT', 'outline', o),
 }

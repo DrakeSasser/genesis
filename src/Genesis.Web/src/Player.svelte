@@ -9,6 +9,8 @@
   import Contents from './lib/Contents.svelte'
   import Cover from './lib/Cover.svelte'
   import HelpPage from './lib/HelpPage.svelte'
+  import MapPage, { type MapPlace } from './lib/MapPage.svelte'
+  import { mapLink, pinsByArticle } from './lib/pins'
   import DisplaySettings from './lib/DisplaySettings.svelte'
   import PaneToggle from './lib/PaneToggle.svelte'
   import { hold, measureBar } from './lib/place'
@@ -27,22 +29,33 @@
   const here = location.pathname.split('/').filter(Boolean)
   const comments = here[0] === 'preview' ? undefined : new Comments(playerSource(here[here.length - 1] ?? ''))
   let panel = $state(false)
-  let help = $state(false)
+  let page = $state<'book' | 'maps' | 'help'>('book')
+  let mapAt = $state.raw<MapPlace>({})
   let bookAt = 0
-  async function showHelp(on: boolean) {
-    if (help === on) return
-    if (on) { bookAt = scrollY; panel = false }
-    help = on
+  const maps = $derived(book?.maps ?? [])
+  const pinsOn = $derived(pinsByArticle(maps))
+  async function show(next: typeof page) {
+    if (page === next) return
+    if (page === 'book') bookAt = scrollY
+    if (next !== 'book') panel = false
+    page = next
     await tick()
-    scrollTo(0, on ? Math.min(scrollY, document.querySelector('.cover')?.clientHeight ?? 0) : bookAt)
+    scrollTo(0, next === 'book' ? bookAt : next === 'maps' ? 0 : Math.min(scrollY, document.querySelector('.cover')?.clientHeight ?? 0))
+  }
+  function showMap(at: MapPlace) { mapAt = at; show('maps') }
+  async function goToArticle(anchor: string) {
+    await show('book')
+    document.getElementById(anchor)?.scrollIntoView()
   }
   /** A link into the book, followed from the help page, its search box or the message about something new. */
   async function followed(e: MouseEvent) {
-    const to = help && (e.target as Element).closest?.('a[href^="#"]')?.getAttribute('href')
+    const link = (e.target as Element).closest?.('a[href^="#"]')?.getAttribute('href')
+    const place = mapLink(link, maps)
+    if (place) { e.preventDefault(); showMap(place); return }
+    const to = page !== 'book' && link
     if (!to || to.startsWith('#help-')) return
     e.preventDefault()
-    await showHelp(false)
-    document.getElementById(to.slice(1))?.scrollIntoView()
+    await goToArticle(to.slice(1))
   }
   const talking = $derived(!!comments && comments.state !== 'loading') // stays off if the DM hasn't turned comments on
   function setPanel(open: boolean) {
@@ -53,7 +66,7 @@
   }
   async function comment(target: Target | undefined, active?: string) {
     if (!comments) return
-    await showHelp(false)
+    await show('book')
     comments.target = target
     comments.active = active
     setPanel(true)
@@ -99,24 +112,26 @@
 {#if failed}<p class="fatal" role="alert">{failed}</p>{/if}
 
 {#if book}
-  <div class={{ editing: panel, paged: help }}>
+  <div class={{ editing: panel, paged: page !== 'book', mapping: page === 'maps' }}>
     <header class="cover"><h1>{book.title}</h1>{#if book.cover}<Cover src="./{book.cover}" {colors} />{/if}</header>
     <div class="bar" {@attach measureBar}><div><PaneToggle /><SearchBox {book} />
       {#if talking}<button onclick={() => comment(undefined)}>Comments{#if comments?.fresh} <span class="count">{comments.fresh}<span class="sr"> new</span></span>{/if}</button>{/if}
-      <button aria-pressed={help} onclick={() => showHelp(!help)}>Help</button>
+      {#if maps.length}<button aria-pressed={page === 'maps'} onclick={() => (page === 'maps' ? show('book') : showMap(mapAt))}>Maps</button>{/if}
+      <button aria-pressed={page === 'help'} onclick={() => show(page === 'help' ? 'book' : 'help')}>Help</button>
       <DisplaySettings bind:colors /></div></div>
     <div class="view player">
       <Contents {book} />
-      <main hidden={help}>
+      <main hidden={page !== 'book'}>
         {#if book.recent?.length}<Recent items={book.recent} />{/if}
-        {#if book.chapters.length}<BookView {book} seams={false} open={() => {}} comment={talking ? commentOn : undefined} counts={comments?.openIn} />
+        {#if book.chapters.length}<BookView {book} seams={false} open={() => {}} comment={talking ? commentOn : undefined} counts={comments?.openIn} pins={pinsOn} showPin={(map, pin) => showMap({ map, pin })} />
         {:else}<p class="empty">Nothing here yet. It fills in as you play. <b>Help</b>, at the top, explains how it works.</p>{/if}
       </main>
-      {#if help}<main class="guide"><HelpPage comments={talking} back={() => showHelp(false)} /></main>{/if}
+      {#if page === 'maps'}<main class="maps"><MapPage {maps} src={(f) => './' + f} bind:at={mapAt} article={goToArticle}>{#snippet empty()}<p>There's no map right now. It will come back if your DM shows it again.</p>{/snippet}</MapPage></main>{/if}
+      {#if page === 'help'}<main class="guide"><HelpPage comments={talking} back={() => show('book')} /></main>{/if}
       {#if panel && comments}<CommentsPanel {comments} {book} close={() => setPanel(false)} />{/if}
     </div>
     {#if talking && comments}
-      {#if !help}<CommentLayer {comments} {book} start={(t) => comment(t)} openThread={(id) => comment(undefined, id)} />{/if}
+      {#if page === 'book'}<CommentLayer {comments} {book} start={(t) => comment(t)} openThread={(id) => comment(undefined, id)} />{/if}
       {#if comments.name === null}<NamePrompt {comments} />{/if}
     {/if}
   </div>

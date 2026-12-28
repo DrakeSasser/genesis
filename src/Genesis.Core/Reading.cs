@@ -2,7 +2,7 @@ using System.Text.RegularExpressions;
 
 namespace Genesis.Core;
 
-/// <summary>Who is reading: the DM, or one group and what it has learned.</summary>
+/// <summary>Who is reading: the DM, or one group and what it has learned. Articles also holds the maps and pins it knows, as "map/…" and "pin/…".</summary>
 public sealed record Reader(string Id, string Name, bool IsDm, IReadOnlySet<string> Articles, IReadOnlySet<string> Parts, string Link = "")
 {
     /// <summary>What was revealed and when, oldest first.</summary>
@@ -13,6 +13,9 @@ public sealed record Reader(string Id, string Name, bool IsDm, IReadOnlySet<stri
 
     /// <summary>The story beats this group has reached.</summary>
     public IReadOnlyList<Reached> Reached { get; init; } = [];
+
+    /// <summary>Where this group is on each map, by the map's id.</summary>
+    public IReadOnlyDictionary<string, Spot> Markers { get; init; } = new Dictionary<string, Spot>();
 
     /// <summary>Articles this group was given while writing, which players get at the next publish. Also in <see cref="Articles"/>.</summary>
     public IReadOnlySet<string> Pending { get; init; } = new HashSet<string>();

@@ -2,6 +2,9 @@
 /world/
 /publish/
 
+# Your own copies of books. Most may not be shared, so they stay on this computer.
+/references/
+
 # Left by Cloudflare's tool. It has your account's name in it.
 .wrangler/
 

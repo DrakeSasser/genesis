@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
-  import { api, type Article, type Beat, type Book, type FilledFile, type Filling, type Mode, type NewHere, type Panel, type Players, type Replaced, type SiteStatus, type Todo, type TodoPlace } from './lib/api'
+  import { api, type Article, type Beat, type Book, type BookPin, type FilledFile, type Filling, type Mode, type NewHere, type Panel, type Players, type Replaced, type SiteStatus, type Todo, type TodoPlace } from './lib/api'
   import BeatEditor from './lib/BeatEditor.svelte'
   import BeatsPage from './lib/BeatsPage.svelte'
   import BookView from './lib/BookView.svelte'
@@ -14,10 +14,18 @@
   import HelpPage from './lib/HelpPage.svelte'
   import FillTodo from './lib/FillTodo.svelte'
   import Icon from './lib/Icon.svelte'
+  import MapsDm from './lib/MapsDm.svelte'
+  import type { MapPlace } from './lib/MapPage.svelte'
+  import { mapLink, pinsByArticle } from './lib/pins'
   import NewArticle from './lib/NewArticle.svelte'
   import PaneToggle from './lib/PaneToggle.svelte'
   import PlayerView from './lib/PlayerView.svelte'
   import PublishPanel from './lib/PublishPanel.svelte'
+  import RefCard from './lib/RefCard.svelte'
+  import RefEntryForm from './lib/RefEntryForm.svelte'
+  import RefNote from './lib/RefNote.svelte'
+  import RefsPage from './lib/RefsPage.svelte'
+  import { about, refs, type RefAt } from './lib/refs.svelte'
   import RevealPanel from './lib/RevealPanel.svelte'
   import SearchBox from './lib/SearchBox.svelte'
   import SettingsWindow from './lib/SettingsWindow.svelte'
@@ -38,7 +46,7 @@
   let watching = false
   let todos = $state.raw<Todo[]>([])
   let beats = $state.raw<Beat[]>([])
-  let page = $state<'book' | 'beats' | 'help'>('book')
+  let page = $state<'book' | 'beats' | 'maps' | 'refs' | 'help'>('book')
   let bookAt = 0 // where the book was scrolled to when the other page opened
   let fillings = $state.raw<Filling[]>([]) // asked one at a time
   let undo = $state.raw<{ message: string; files: FilledFile[] }>()
@@ -47,6 +55,7 @@
     get: (key: string) => { try { return localStorage.getItem(key) } catch { return null } },
     set: (key: string, value: string | null) => { try { if (value) localStorage.setItem(key, value); else localStorage.removeItem(key) } catch { /* lasts until the page closes */ } },
   }
+  let mapAt = $state.raw<MapPlace>({})
   let mode = $state<Mode>(remembered.get('genesis-mode') === 'play' ? 'play' : 'build')
   let chosen = $state(remembered.get('genesis-group'))
   let players = $state.raw<Players>()
@@ -54,6 +63,9 @@
   // Windows over the page, for short jobs. Longer ones sit beside the book, in `panel`.
   let making = $state.raw<NewHere>()
   let publishing = $state(false)
+  let looking = $state.raw<{ name: string; at?: RefAt }>()
+  let fixing = $state.raw<RefAt>()
+  const look = (name: string, at?: RefAt) => (looking = { name, at })
   let settings = $state<'display' | 'groups' | 'site'>()
 
   const idOf = (anchor: string) => book?.chapters.flatMap((c) => c.items).find((i) => i.anchor === anchor)?.id ?? anchor
@@ -91,6 +103,18 @@
   const groups = $derived(book?.readers.filter((r) => r.id !== 'dm') ?? [])
   /** The group being played with. Reveals and the player view start with it. */
   const group = $derived(groups.find((g) => g.id === chosen) ?? groups[0])
+  /** In Play, only what concerns the group at the table. */
+  const maps = $derived((book?.maps ?? []).map((m) => (mode === 'play' && group
+    ? { ...m, pins: m.pins.filter((p) => !p.edit?.group || p.edit.group === group.id), markers: m.markers.filter((k) => k.group === group.id) } : m)))
+  const pinsOn = $derived(pinsByArticle(maps))
+  /** A pin that players can't see: in Play the group at the table, in Build any of them. */
+  const hidden = (p: BookPin) => (mode === 'play' && group ? !p.knownBy?.includes(group.id) || !!p.waiting?.includes(group.id) : !p.edit?.knownToAll && !p.knownBy?.length)
+  function showMap(at: MapPlace) {
+    if (!leave()) return
+    panel = undefined; dirty = false
+    mapAt = at
+    show('maps')
+  }
   const edits = $derived(new Set(players?.groups.flatMap((g) => [...g.added, ...g.changed, ...g.removed])).size)
   const jobs = $derived(todos.reduce((n, t) => n + t.places.length, 0))
 
@@ -104,12 +128,12 @@
     if (mode === next || (closing && !leave())) return
     // On the beats page, keep whichever beat is at the top of the screen.
     const beat = page === 'beats' && scrollY > 200 ? [...document.querySelectorAll('.line > li')].find((e) => e.getBoundingClientRect().bottom > 160) : undefined
-    const back = page === 'help' ? undefined : hold(beat ?? true)
+    const back = page === 'help' || page === 'maps' || page === 'refs' ? undefined : hold(beat ?? true)
     if (closing) { panel = undefined; dirty = false }
     mode = next
     remembered.set('genesis-mode', next === 'play' ? next : null)
     if (back) await back()
-    else await show('book')
+    else if (page === 'help') await show('book')
   }
 
   async function refresh() {
@@ -122,7 +146,7 @@
     if (page === 'book') bookAt = scrollY
     page = next
     await tick()
-    scrollTo(0, next === 'book' ? bookAt : Math.min(scrollY, document.querySelector('.cover')?.clientHeight ?? 0))
+    scrollTo(0, next === 'book' ? bookAt : next === 'maps' ? 0 : Math.min(scrollY, document.querySelector('.cover')?.clientHeight ?? 0))
   }
   function showHelp() {
     settings = undefined
@@ -132,6 +156,10 @@
   }
   /** A link to an article, followed from another page or its search box. */
   async function followed(e: MouseEvent) {
+    const ref = (e.target as Element).closest?.<HTMLElement>('[data-ref]')
+    if (ref) { look(ref.dataset.ref!); return }
+    const place = mapLink((e.target as Element).closest?.('a[href^="#"]')?.getAttribute('href'), maps)
+    if (place) { e.preventDefault(); showMap(place); return }
     const to = page !== 'book' && (e.target as Element).closest?.('a[href^="#"]')?.getAttribute('href')
     if (!to || to.startsWith('#help-')) return
     e.preventDefault()
@@ -295,6 +323,7 @@
     document.title = book!.title + ' - Genesis'
     watchSite()
     comments.refresh()
+    refs.refresh().catch(() => {}) // the rest works without them
     setInterval(() => { if (document.visibilityState === 'visible' && comments.state !== 'off' && comments.state !== 'ready') comments.refresh() }, 20_000)
     if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView()
   })
@@ -306,7 +335,7 @@
 {#if error}<p class="fatal" role="alert">{error}</p>{/if}
 
 {#if book}
-  <div class={{ seams, editing: !!panel, paged: page !== 'book' }}>
+  <div class={{ seams, editing: !!panel, paged: page !== 'book', mapping: page === 'maps' }}>
     <header class="cover">
       <h1>{book.title}</h1>
       {#if book.cover}<Cover src="/api/images/{book.cover}" {colors} />{/if}
@@ -319,18 +348,24 @@
           <button aria-pressed={mode === 'build'} onclick={() => setMode('build')} {@attach tip('Write and arrange your world')}>Build</button>
           <button aria-pressed={mode === 'play'} onclick={() => setMode('play')} {@attach tip('Run a session, and look after your groups')}>Play{#if mode === 'build' && comments.fresh} <span class="count">{comments.fresh}<span class="sr"> new comments</span></span>{/if}</button>
         </div>
-        <SearchBox {book} />
+        <SearchBox book={{ ...book, maps }} more={(q) => refs.search(q, 5).map((at) => ({ name: at.entry.name, about: about(at), open: () => look(at.entry.name, at) }))} />
+        {#snippet mapsButton(about: string)}<button aria-pressed={page === 'maps'} onclick={() => (page === 'maps' ? show('book') : showMap(mapAt))} {@attach tip(about)}>Maps</button>{/snippet}
+        {#snippet refsButton()}<button aria-pressed={page === 'refs'} onclick={() => show(page === 'refs' ? 'book' : 'refs')} {@attach tip('Look things up in your own books. Only you can see them')}>References</button>{/snippet}
         {#snippet beatsButton(about: string)}<button aria-pressed={page === 'beats'} onclick={() => show(page === 'beats' ? 'book' : 'beats')} {@attach tip(about)}>Story beats</button>{/snippet}
         {#if mode === 'build'}
           <button class="sq" aria-label="Show articles" aria-pressed={seams} onclick={() => { const back = hold(true); seams = !seams; back() }} {@attach tip('Show where each article begins, who knows it, and where intros can go')}><Icon name="edges" /></button>
           <button onclick={() => open({ kind: 'outline' })} {@attach tip('Change the order of the book and its chapters')}>Outline</button>
+          {@render mapsButton('Add maps, and pin notes and articles to them')}
           {@render beatsButton('Plan the moments when the party learns something')}
+          {@render refsButton()}
           <button onclick={() => open({ kind: 'todos' })} {@attach tip('Every gap you still have to fill in')}>To-dos{#if jobs} <span class="count">{jobs}</span>{/if}</button>
           <button class="add" onclick={newHere} {@attach tip('Write something new. It starts hidden from players')}>New article</button>
         {:else}
           {#if group}<select aria-label="Group at the table" value={group.id} onchange={(e) => pickGroup(e.currentTarget.value)} {@attach tip('Who you are playing with. Reveals go to this group')}>{#each groups as g (g.id)}<option value={g.id}>{g.name}</option>{/each}</select>
           {:else}<button onclick={() => (settings = 'groups')} {@attach tip('Add the first group of players')}>Add a group</button>{/if}
+          {@render mapsButton('Where this group is, and what to show them')}
           {@render beatsButton('How far this group has got, and what to reveal next')}
+          {@render refsButton()}
           <button onclick={() => comment(undefined)} {@attach tip("Your comments and your players'")}>Comments{#if comments.fresh} <span class="count">{comments.fresh}<span class="sr"> new</span></span>{/if}</button>
           {#if group}<button onclick={() => (playerView = true)} {@attach tip(`See exactly what ${group.name} see`)}>Player view</button>{/if}
           <button class="add" onclick={() => { publishing = true; refresh() }} {@attach tip('Send your edits to players. You see what will change first')}>Publish{#if edits} <span class="count">{edits}<span class="sr"> {edits === 1 ? 'change' : 'changes'}</span></span>{/if}</button>
@@ -349,9 +384,11 @@
     <div class="view">
       <Contents {book} />
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-      <main hidden={page !== 'book'} onclick={clicked} onkeydown={pressed} {@attach tips}><BookView {book} {seams} {mode} group={group?.name} {open} beat={(id) => { const b = beats.find((x) => x.id === id); if (b && mode === 'play') reach(b); else if (b) open({ kind: 'beat', beat: b }) }} comment={commentOn} counts={comments.openIn} /></main>
+      <main hidden={page !== 'book'} onclick={clicked} onkeydown={pressed} {@attach tips}><BookView {book} {seams} {mode} group={group?.name} {open} beat={(id) => { const b = beats.find((x) => x.id === id); if (b && mode === 'play') reach(b); else if (b) open({ kind: 'beat', beat: b }) }} comment={commentOn} counts={comments.openIn} pins={pinsOn} showPin={(map, pin) => showMap({ map, pin })} quiet={hidden}>{#snippet after(i)}{#if i.reference}<RefNote name={i.reference} open={look} />{/if}{/snippet}</BookView></main>
       {#if page === 'book'}<CommentLayer {comments} {book} start={(t) => comment(t)} openThread={(id) => comment(undefined, id)} />{/if}
       {#if page === 'beats'}<main class="beats"><BeatsPage {beats} {mode} {groups} {group} {reach} edit={(beat) => open({ kind: 'beat', beat })} add={() => open({ kind: 'beat' })} go={goToArticle} changed={refresh} /></main>{/if}
+      {#if page === 'refs'}<main class="beats refs"><RefsPage {mode} open={(at) => look(at.entry.name, at)} /></main>{/if}
+      {#if page === 'maps'}<main class="maps"><MapsDm {maps} {mode} {groups} {group} bind:at={mapAt} article={(a) => goToArticle(a)} quiet={hidden} changed={refresh} sent={watchSite} /></main>{/if}
       {#if page === 'help'}<main class="guide"><HelpPage back={() => show('book')} intro="The first half is exactly what your players see under Help. Yours follows it.">{#snippet more()}<HelpDm />{/snippet}</HelpPage></main>{/if}
       {#if panel}{#key `${opened} ${panel.kind === 'reveal' ? group?.id : ''}`}
         {#if panel.kind === 'reveal'}<RevealPanel title={panel.title} items={panel.items} beat={panel.beat} group={group?.id ?? ''} {groups} {site} done={async () => { await saved(); watchSite() }} {close} />
@@ -364,6 +401,8 @@
     {#if playerView && players?.groups.length}<PlayerView groups={players.groups} published={players.published} start={group?.id} close={() => (playerView = false)} />{/if}
     {#if making}<NewArticle from={making} {book} created={made} close={() => (making = undefined)} />{/if}
     {#if publishing}<PublishPanel {players} {site} changed={() => saved()} sent={watchSite} settings={() => { publishing = false; settings = 'groups' }} close={() => (publishing = false)} />{/if}
+    {#if looking}{#key looking}<RefCard name={looking.name} first={looking.at} library={() => { looking = undefined; show('refs') }} edit={mode === 'build' ? (at) => { looking = undefined; fixing = at } : undefined} close={() => (looking = undefined)} />{/key}{/if}
+    {#if fixing}<RefEntryForm book={fixing.book} at={fixing} close={() => (fixing = undefined)} saved={async () => { await refs.refresh(); fixing = undefined }} />{/if}
     {#if settings}<SettingsWindow start={settings} bind:colors {players} {site} comments={comments.state} changed={() => saved()} sent={watchSite} {turnComments} help={showHelp} close={() => (settings = undefined)} />{/if}
     {#if fillings.length}{#key fillings[0]}<FillTodo filling={fillings[0]} done={filledIn} close={(f) => (fillings = fillings.filter((x) => x !== f))} />{/key}{/if}
     <div class="toast" role="status">{#if undo}<span>{undo.message}</span>{#if undo.files.length}<button onclick={undoFill}>Undo</button>{/if}<button aria-label="Dismiss" onclick={() => (undo = undefined)}>×</button>{:else if toast}<span>{toast}</span>{#if site?.state === 'failed'}<button onclick={async () => { await api.sendSite(); watchSite() }}>Send again</button>{/if}{/if}</div>
