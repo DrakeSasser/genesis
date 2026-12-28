@@ -141,7 +141,7 @@ Text always moves in this order: **files, then the filter, then assembly, then t
 | `articles/<type>/<name>.md` | One article each |
 | `outline.txt` | `# Title` starts a chapter, `= Title` is a heading, other lines are article names. Two spaces nest a line |
 | `chapters/<chapter>.md` | A chapter's intro and outro |
-| `groups.json` | Each group's name, link, and what it learned and when. `pending` holds articles waiting for the next publish, and `reached` the story beats, and `markers` where it is on each map. Known maps and pins are listed with the articles, as `map/…` and `pin/…` |
+| `groups.json` | Each group's name, link, and what it learned and when. `pending` holds articles waiting for the next publish, `reached` the story beats it has got to, and `markers` where it is on each map. Known maps and pins are listed with the articles, as `map/…` and `pin/…` |
 | `comments.json` | The DM's own comments, and a copy of everyone's from the site |
 | `beats.json` | The story beats, in order. Made the first time one is changed |
 | `maps.json` | Maps, and their pins |
@@ -172,7 +172,7 @@ Only name, type, the reference and who can see it can be changed in the app. The
 | Syntax | Purpose | Players get |
 |---|---|---|
 | `[[Saltmere]]`, `[[Captain Vey\|the Captain]]` | Link by name or alias | A link if they know it, plain text if not |
-| `[[ref:Siren Song Lyre]]`, `[[ref:Siren Song Lyre\|the lyre]]` | Open an entry in the DM's own books | Plain text |
+| `[[ref:Lantern of Tides]]`, `[[ref:Lantern of Tides\|the lantern]]` | Open an entry in the DM's own books | Plain text |
 | `:::dm #id` ... `:::` | DM-only section. The id is added when saving | Nothing, until revealed |
 | `{dm: text}` | DM-only words inside a sentence. Can't be revealed on its own | Nothing |
 | `:::hook` ... `:::` | Something that might happen | Nothing |
@@ -327,7 +327,7 @@ The DM's own books, as PDFs, to look things up in and link to. **For the DM only
 | `[[ref:Name]]` in an article | A link that opens the entry |
 | **In your books**, while editing an article | Says which entry the article is. The DM then sees the start of that entry at the end of the article. If a name is close, it is offered |
 
-**A card** shows an entry over the page. **Entry** is how it looks in the book. **Text** is only the words, in the reader's own font and size. **Page** is the whole page, and turns to the ones around it. Pages are given as printed in the book.
+**A card** shows an entry over the page. **Entry** is how it looks in the book. **Text** is only the words, in the reader's own font and size. **Page** is the whole page, and turns to the ones around it. Page numbers are the printed ones where Genesis can work them out, and the file's own otherwise. While a page is being drawn, the card says so.
 
 ### Finding entries
 
@@ -341,10 +341,14 @@ The browser reads the PDF and looks for headings. A heading and what follows it,
 | Table | A heading above a row that starts with a die, such as d6 |
 | Section | Any other heading |
 
+- **Page layouts it knows:** one, two or three columns, two facing pages saved as one, a title or box that goes across two columns, and a creature's box set into the columns around it.
+- **Headings are found by size or capitals.** Fonts that draw every letter as a capital often store a mix, such as "DiEt". Those names are put right.
+- Credits, such as "Written by", and the labels in a stat block aren't headings.
+- Small headings used three or more times, such as "Background", aren't listed. They stay part of whatever they are under.
 - **These are guesses.** The DM can change a name or a kind, mark out a different part of the page, or remove or add an entry. A link to the old name still works.
 - The picture is the book's own page, so a mistake in reading affects the name and the Text view, never what the Entry view says.
 - A scan with no text in it can be opened and marked out by hand. Genesis doesn't read words out of pictures.
-- Adding the same file again replaces its entries, after asking.
+- Adding the same file again reads it again and replaces its entries, after asking. That is how a book gets the benefit when Genesis gets better at finding entries.
 
 ### Where books are kept
 
@@ -447,7 +451,10 @@ Examples use the Curse of Strahd setting with our own text. The player half must
 - There is one person at the keyboard: no sign-in, and no protection if someone else uses the computer.
 - To-dos in pin notes aren't in the to-do list, and `:::dm` parts of a note can't be revealed on their own.
 - Moving maps are sent as they are, including any details stored in the file.
-- Entries in books are guesses. Names drawn as artwork, scans and unusual layouts give odd names or edges. Tried on one official book (2.5 seconds for 260 pages) and on homebrew pages in one and two columns.
+- Entries in books are guesses. Names drawn as artwork, scans and unusual layouts give odd names or edges. Tried on one official book (a scan, 260 pages in a few seconds), one third-party release in facing pages, and made-up pages in one, two and three columns.
+- Improvements to finding entries reach a book only when it is added again, which loses corrections made by hand.
+- Books made for printing have very large pictures, so a page can take several seconds to draw the first time. The card says so, and **Text** works straight away.
+- In a file of facing pages, page numbers are the file's own, not the printed ones.
 - Marking out an entry by hand covers one part of one page.
 - A PDF that needs a password can't be added.
 - No spelling tolerance in search, no offline copy, no built-in rules.
@@ -463,6 +470,8 @@ Examples use the Curse of Strahd setting with our own text. The player half must
 | Any group | Captain Vey's `#loyalty` block | Publishing is blocked, because the text names the Drowned Choir (`secret_name`) |
 
 One check makes sure no name from the real world has slipped into the code, docs or tests.
+
+**Not covered by these checks:** the pages in a browser, and finding entries in PDFs (`findentries.ts`). Both are tried by hand when they change.
 
 # Part 2: Next
 
@@ -564,7 +573,7 @@ All optional. Fields marked (DM) would be DM-only unless switched.
 
 **Plot** is a scheme that moves whether or not the party acts. **Scene** is something the party plays through.
 
-**Scene** is what ties the setting to the plot. `leads to` links scenes into a storyline, including branches. `reveals` lists what the party learns there (built, section 4).
+**Scene** is what ties the setting to the plot. `leads to` links scenes into a storyline, including branches. `reveals` lists what the party learns there (built as story beats, section 7).
 
 Event dates are free text ("3rd of Frostwane, 412") plus a sort number. A real in-world calendar can come later without changing the data.
 
@@ -575,7 +584,7 @@ Event dates are free text ("3rd of Frostwane, 412") plus a sort number. A real i
 - **More blocks:** `:::sidebar`, `:::statblock`, and rollable `:::table`.
 - **Book lists:** every article matching a type or parent place.
 - **At the table:** pinned entries, quick notes, link previews, spelling tolerance, and an offline copy.
-- **Later still:** storyline view of linked scenes, timeline, maps with pins, encounter builder.
+- **Later still:** storyline view of linked scenes, timeline, encounter builder.
 
 ### 14.6 The World Anvil import
 

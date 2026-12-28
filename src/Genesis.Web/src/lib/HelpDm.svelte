@@ -113,12 +113,14 @@ The Count has come to the window every night, and she has started to answer him.
 
 <section id="help-refs">
   <h2>Looking things up in your books</h2>
-  <p>In <b>Build</b>, open <b>References</b> and add a PDF of a book you own. Genesis finds the creatures, items and sections in it. After that, the search box at the top finds them too, in Build and in Play.</p>
+  <p>In <b>Build</b>, open <b>References</b> and add a PDF of a book you own. Genesis finds the creatures, items, tables and sections in it. After that, the search box at the top finds them too, in Build and in Play.</p>
   <p>Say your copy of the adventure has a Tarokka Deck in it, and you have an article about the one Madam Eva uses:</p>
   <ul>
     <li><b>To say they're the same thing,</b> edit the article and choose the book's entry under <b>In your books</b>. You'll see it at the end of the article.</li>
     <li><b>To mention it anywhere,</b> choose <b>Book link</b>, or type <code>[[ref:Tarokka Deck]]</code>. Clicking the link opens that part of the page.</li>
     <li><b>If a name or its edges are wrong,</b> open it and choose <b>Fix this entry</b>. Genesis is guessing from the headings, so a few will be.</li>
+    <li><b>If a page is slow to appear,</b> choose <b>Text</b> to read the words straight away. Books made for printing can take a few seconds the first time.</li>
+    <li><b>To have a book read again,</b> add the same PDF again. That replaces its entries, so you'd lose any you've fixed.</li>
   </ul>
   <p><b>Your books never leave this computer.</b> Players see plain words where your link is. If they need the details, write them in the article in your own words.</p>
 </section>

@@ -9,8 +9,12 @@ export interface FoundEntry { name: string; kind: RefKind; page: number; areas: 
 export interface Scrap { text: string; x: number; y: number; width: number; size: number; end: boolean }
 export interface PageText { width: number; height: number; scraps: Scrap[] }
 
-interface Line { text: string; page: number; x: number; right: number; y: number; size: number; column: number; order: number }
-interface Heading { line: Line; last: Line; name: string; size: number; kind: RefKind; inside: boolean; /** Found without a name above it. */ bare?: boolean }
+interface Line { text: string; page: number; x: number; right: number; y: number; size: number; order: number
+  /** Which block of text on the page it is in, as an index into the zones. */ zone: number
+  /** Set in small capitals: big first letters, and the rest the same shape but smaller. */ caps: boolean; /** Mostly in capitals, as the file has it. */ loud: boolean; /** Its capitals have been put right. */ recased?: boolean }
+/** One column, or a part of the page that goes across all of them. */
+interface Zone { page: number; from: number; to: number; /** Set when a creature's box was cut out of the columns around it. */ box?: number }
+interface Heading { line: Line; last: Line; name: string; size: number; kind: RefKind; inside: boolean; /** Found without a name above it. */ bare?: boolean; /** Part of a stat block, but on its own. */ boxed?: boolean }
 
 const letters = (s: string) => s.replace(/[^\p{L}]/gu, '')
 const mostlyCapitals = (s: string) => { const l = letters(s); return l.length > 3 && l.replace(/\p{Lu}/gu, '').length / l.length < 0.25 }
@@ -20,52 +24,123 @@ const BLOCK_PARTS = /^(bonus |legendary |mythic |lair |epic )?(actions|reactions
 const MONSTER = /^(tiny|small|medium|large|huge|gargantuan)\b[^.]{0,60},/i
 const ITEM = /^(wondrous item|weapon|armor|armour|ring|rod|staff|wand|potion|scroll|adventuring gear|tattoo)\b.{0,60}(common|rare|legendary|artifact|unique|varies)/i
 const SPELL = /^(level \d [a-z]+ \(|\d(st|nd|rd|th)[- ]level|(abjuration|conjuration|divination|enchantment|evocation|illusion|necromancy|transmutation) cantrip)\b/i
-const DICE = /^d(4|6|8|10|12|20|100|lO|l2|2O|lOO)\b/
+/** Labels in a stat block. They are in capitals too, but aren't names. */
+const LABEL = /^(STR|DEX|CON|INT|WIS|CHA|AC|HP|CR|XP|PB|DC|MOD|SAVE)\b/
+const CREDIT = /^(design(ed)?|written|writing|words|text|created|illustrat(ed|ions?)|art(work)?|edited|editing|layout|cartography|maps?) by\b/i
+/** Some fonts draw every letter as a capital and store any mix: "DiEt", "WImmeR". Names like McKay and DinoDragon are fine. */
+const scrambled = (s: string) => s.split(/[\s-]+/).some((w) => /\p{Ll}\p{Lu}/u.test(w) && !/^(\p{Lu}[\p{Ll}'’]+)+\p{Lu}\p{Ll}{2,}$/u.test(w.replace(/[^\p{L}'’]/gu, '')))
+const DICE = /^[dD](4|6|8|10|12|20|100|lO|l2|2O|lOO)\b/
 
 function linesOf(p: PageText, page: number): Line[] {
   const lines: Line[] = []
+  const made = new Map<Line, Scrap[]>()
   let now: Line | undefined
   for (const s of p.scraps) {
     if (!s.text.trim()) { if (now && s.text && !s.end) now.text += ' '; if (s.end) now = undefined; continue }
     const apart = now && (Math.abs(s.y - now.y) > Math.max(s.size, now.size) * 0.45 || s.x < now.right - s.size * 2 || s.x > now.right + Math.max(18, s.size * 2.4))
-    if (!now || apart) lines.push((now = { text: '', page, x: s.x, right: s.x, y: s.y, size: 0, column: 0, order: 0 }))
+    if (!now || apart) lines.push((now = { text: '', page, x: s.x, right: s.x, y: s.y, size: 0, zone: 0, order: 0, caps: false, loud: false }))
     else if (s.x > now.right + s.size * 0.18 && !/\s$/.test(now.text) && !/^\s/.test(s.text)) now.text += ' '
     now.text += s.text
     now.right = Math.max(now.right, s.x + s.width)
     now.size = Math.max(now.size, s.size)
+    made.set(now, [...(made.get(now) ?? []), s])
     if (s.end) now = undefined
   }
-  for (const l of lines) l.text = l.text.replace(/\s+/g, ' ').trim()
+  for (const l of lines) {
+    l.text = l.text.replace(/\s+/g, ' ').trim()
+    const [big, small] = [true, false].map((b) => made.get(l)!.filter((s) => letters(s.text) && s.size > l.size * 0.9 === b))
+    const count = (list: Scrap[]) => list.reduce((n, s) => n + letters(s.text).length, 0)
+    const even = (list: Scrap[]) => Math.max(...list.map((s) => s.size)) - Math.min(...list.map((s) => s.size)) < 0.1
+    l.caps = small.length > 0 && big.length > 0 && even(big) && even(small) && small[0].size > l.size * 0.6 && small[0].size < l.size * 0.8 && big.every((s) => letters(s.text).length < 3) && count(small) >= count(big)
+    l.loud = mostlyCapitals(l.text)
+    if (l.caps || (!DICE.test(l.text) && scrambled(l.text) && l.text.split(' ').length < 6)) { l.text = titled(fixMarks(l.text)); l.recased = true }
+  }
   return lines.filter((l) => l.text)
 }
 
-/** Where the gap between two columns is, or undefined for a page with one. */
-function gutter(lines: Line[], width: number) {
-  const body = lines.filter((l) => l.right - l.x > width * 0.12)
-  if (body.length < 8) return
-  let best = { at: 0, crossed: Infinity }
-  for (let k = 0.4; k <= 0.6; k += 0.01) {
-    const at = width * k
-    const crossed = body.filter((l) => l.x < at - 1 && l.right > at + 1).length + Math.abs(k - 0.5) * 2
+const crosses = (l: Line, at: number) => l.x < at - 1 && l.right > at + 1
+
+/** Where between two places the page is clearest from top to bottom. */
+function clearest(lines: Line[], from: number, to: number) {
+  const middle = (from + to) / 2
+  let best = { at: middle, crossed: Infinity }
+  for (let k = 0; k <= 20; k++) {
+    const at = from + ((to - from) * k) / 20
+    const crossed = lines.filter((l) => crosses(l, at)).length + Math.abs(at - middle) / (to - from)
     if (crossed < best.crossed) best = { at, crossed }
   }
-  const sides = [body.filter((l) => l.right <= best.at + 1).length, body.filter((l) => l.x >= best.at - 1).length]
-  return best.crossed <= body.length * 0.15 && Math.min(...sides) >= 3 ? best.at : undefined
+  return best.at
+}
+
+/** Stretches of a two-column page where the text goes right across, such as a title or a boxed table. */
+function bands(lines: Line[], at: number, body: number) {
+  const out: { top: number; bottom: number; lines: number; size: number }[] = []
+  for (const l of lines.filter((l) => crosses(l, at)).sort((a, b) => a.y - b.y)) {
+    const last = out.at(-1)
+    if (last && l.y - last.bottom < Math.max(l.size, body) * 4) { last.bottom = l.y; last.lines++; last.size = Math.max(last.size, l.size) }
+    else out.push({ top: l.y - l.size, bottom: l.y, lines: 1, size: l.size })
+  }
+  // One line across the middle of a page is more likely a long line that strayed.
+  return out.filter((b) => b.lines > 2 || (b.size >= body * 1.2 && !lines.some((l) => l.y < b.top)))
+}
+
+/** Splits part of a page into zones, in reading order, and says which each line is in. */
+function lay(lines: Line[], page: number, from: number, to: number, body: number, zones: Zone[]) {
+  const put = (some: Line[], a: number, b: number, box?: number) => { if (!some.length) return; for (const l of some) l.zone = zones.length; zones.push({ page, from: a, to: b, box }) }
+  const wide = to - from
+  const long = lines.filter((l) => l.right - l.x > wide * 0.12)
+  const part = (l: Line, cuts: number[]) => cuts.filter((c) => (l.x + l.right) / 2 > c).length
+  const fair = (some: Line[], cuts: number[], least: number) => cuts.every((c) => some.filter((l) => crosses(l, c)).length <= some.length * 0.15)
+    && [...cuts, to].every((_, i) => some.filter((l) => part(l, cuts) === i && !cuts.some((c) => crosses(l, c))).length >= least)
+
+  const at = clearest(long, from + wide * 0.4, from + wide * 0.6)
+  const thirds = [clearest(long, from + wide * 0.28, from + wide * 0.38), clearest(long, from + wide * 0.62, from + wide * 0.72)]
+  // Three columns: clear at both thirds, while the middle has text all the way down.
+  if (long.length >= 15 && long.filter((l) => crosses(l, at)).length > long.length * 0.25 && fair(long, thirds, 4)) {
+    ;[0, 1, 2].forEach((i) => put(lines.filter((l) => part(l, thirds) === i), [from, ...thirds][i], [...thirds, to][i]))
+    return
+  }
+  const across = bands(lines, at, body)
+  const within = (l: Line) => across.findIndex((b) => l.y >= b.top && l.y <= b.bottom + 2)
+  if (long.length >= 8 && fair(long.filter((l) => within(l) < 0), [at], 3)) {
+    const column = (l: Line) => part(l, [at])
+    // A creature in a box across both columns: the parts at the top of the second column are under a different heading, so read the box by itself.
+    const boxes = new Set<number>()
+    const cuts = across.flatMap((b) => [b.top, b.bottom + 2])
+    for (const l of lines) {
+      if (column(l) || within(l) >= 0 || !MONSTER.test(l.text)) continue
+      const right = lines.filter((x) => column(x) === 1).sort((a, b) => a.y - b.y)
+      const piece = right.find((x) => x.y > l.y && BLOCK_PARTS.test(x.text))
+      const above = piece && right.filter((x) => x.y < piece.y && x.size >= body * 1.2 && !BLOCK_PARTS.test(x.text)).at(-1)
+      const name = lines.filter((x) => !column(x) && x.y < l.y && l.y - x.y < 40).sort((a, b) => b.y - a.y)[0] ?? l
+      if (above && above.y < name.y - name.size && !right.some((x) => x.y < l.y && MONSTER.test(x.text) && x.y > above.y)) { cuts.push(name.y - name.size); boxes.add(name.y - name.size) }
+    }
+    cuts.sort((a, b) => a - b)
+    for (let i = 0; i <= cuts.length; i++) {
+      const slice = lines.filter((l) => l.y >= (cuts[i - 1] ?? -Infinity) && l.y < (cuts[i] ?? Infinity))
+      if (slice.some((l) => within(l) >= 0)) put(slice, from, to)
+      else { const box = boxes.has(cuts[i - 1]) ? zones.length : undefined; put(slice.filter((l) => !column(l)), from, at, box); put(slice.filter((l) => column(l)), at, to, box) }
+    }
+    return
+  }
+  put(lines, from, to)
 }
 
 const SMALL = new Set(['a', 'an', 'and', 'as', 'at', 'by', 'for', 'from', 'in', 'of', 'on', 'or', 'the', 'to', 'with'])
-/** "SIREN SONG LYRE" to "Siren Song Lyre". Names that already have lower case are left alone. */
+/** "LANTERN OF TIDES" to "Lantern of Tides". Names that already have lower case are left alone. */
 export function tidyName(s: string) {
   s = s.replace(/\s+/g, ' ').replace(/[\s.:·•_|]+$/, '').replace(/^[\s.:·•_|]+/, '').replace(/\s*([-–])\s*(?=\p{L})/gu, (m, d) => (/\s/.test(m) && d === '–' ? ' – ' : d))
-  if (!mostlyCapitals(s)) return s
+  return mostlyCapitals(s) || scrambled(s) ? titled(s) : s
+}
+function titled(s: string) {
   return s.toLowerCase().split(' ').map((w, i) => (i && SMALL.has(w) ? w : w.replace(/(^|[-(“"/])(\p{L})/gu, (_, a, b) => a + b.toUpperCase()))).join(' ')
 }
 /** Scans read some digits as letters: "ld8" for 1d8, "+l" for +1. */
 export const fixDigits = (s: string) =>
   s.replace(/(?<![A-Za-z])([lI\d]*)d([lIO\d]+)(?![A-Za-z])/g, (m, a, b) => (/[lI\d]/.test(b) ? `${a.replace(/[lI]/g, '1')}d${b.replace(/[lI]/g, '1').replace(/O/g, '0')}` : m)).replace(/([+−-])l\b/g, '$11').replace(/\bl(\d)/g, '1$1')
 
-/** Scans read apostrophes and capital O as digits: "Heliod1s", "0reskos". */
-const fixMarks = (s: string) => s.replace(/(?<=\p{L})1(?=s\b)/giu, "'").replace(/\s+'s\b/gi, "'s").replace(/(?<![\d.,])0(?=\p{L})/gu, 'O')
+/** Scans read apostrophes and capital O as digits, and capital I as l: "Heliod1s", "0reskos", "lron". */
+const fixMarks = (s: string) => s.replace(/(?<![\p{L}\d])l(?=[bcdfghkmnpqrstvwxz]\p{Ll}|[BCDFGHKMNPQRSTVWXZ])/gu, 'I').replace(/(?<=\p{L})1(?=s\b)/giu, "'").replace(/\s+'s\b/gi, "'s").replace(/(?<![\d.,])0(?=\p{L})/gu, 'O')
 
 /**
  * Scans leave stray spaces inside wide-set capitals: "FLEE C E MA N E LION". The book's own sentences spell the same words properly,
@@ -88,6 +163,7 @@ function mender(lines: Line[]) {
         const word = fixMarks(bits.slice(from, to).join(''))
         const real = parts(word).length > 0 && parts(word).every((w) => known(w) > 0 || !/\p{L}/u.test(w))
         const joined = to - from > 1
+        if (joined && (bits.slice(from, to - 1).some((w) => /[:;,)]$/.test(w)) || bits.slice(from + 1, to).some((w) => /^\d+[\d.:)]/.test(w)))) continue
         // Two real words side by side are more likely two words than one.
         const fine = joined && bits.slice(from, to).every((w) => letters(w).length > 2 && known(w) > 1)
         const swallowed = bits.slice(from, to).filter((w) => letters(w).length > 1 && known(w) > 1).length
@@ -107,7 +183,7 @@ function prose(lines: Line[]) {
   let last: Line | undefined
   for (const l of lines) {
     if (last) {
-      const newPart = l.column !== last.column || l.page !== last.page
+      const newPart = l.zone !== last.zone || l.page !== last.page
       const indented = !newPart && l.x > last.x + l.size * 0.6
       const gap = !newPart && l.y - last.y > Math.max(l.size, last.size) * 1.75
       if (/\p{L}[-\u00ad]$/u.test(out) && /^\p{Ll}/u.test(l.text)) out = out.slice(0, -1)
@@ -143,28 +219,32 @@ export function findEntries(pages: PageText[], bookmarks: { name: string; page: 
   const edge = (l: Line) => { const h = pages[l.page].height; return l.y > h * 0.935 || l.y < h * 0.045 }
   const seen = new Map<string, Set<number>>()
   for (const l of all.flat()) if (edge(l)) { const k = plain(l.text); seen.set(k, (seen.get(k) ?? new Set()).add(l.page)) }
-  const running = (l: Line) => edge(l) && (/^\W*\d{1,3}\W*$/.test(l.text) || (seen.get(plain(l.text))?.size ?? 0) > 2 || plain(l.text).length < 3)
+  const running = (l: Line) => edge(l) && (/^\W*\d{1,3}\W*$/.test(l.text) || (seen.get(plain(l.text))?.size ?? 0) > Math.max(1, Math.min(2, pages.length / 4)) || plain(l.text).length < 3)
 
   const lines: Line[] = []
-  const splits = all.map((page, n) => {
+  const zones: Zone[] = []
+  all.forEach((page, n) => {
     const kept = page.filter((l) => !running(l))
-    const at = gutter(kept, pages[n].width)
-    for (const l of kept) l.column = at !== undefined && (l.x + l.right) / 2 > at ? 1 : 0
-    kept.sort((a, b) => a.column - b.column || (Math.abs(a.y - b.y) < 2 ? a.x - b.x : a.y - b.y))
+    const { width, height } = pages[n]
+    const middle = width / 2
+    // Two facing pages saved as one: each half has its own columns.
+    const spread = width > height * 1.2 && kept.filter((l) => crosses(l, middle)).length <= kept.length * 0.05
+    if (spread) { lay(kept.filter((l) => (l.x + l.right) / 2 <= middle), n, 0, middle, body, zones); lay(kept.filter((l) => (l.x + l.right) / 2 > middle), n, middle, width, body, zones) }
+    else lay(kept, n, 0, width, body, zones)
+    kept.sort((a, b) => a.zone - b.zone || (Math.abs(a.y - b.y) < 2 ? a.x - b.x : a.y - b.y))
     for (const l of kept) { l.order = lines.length; lines.push(l) }
-    return at
   })
 
   const alone = (l: Line) => { // nothing else beside it in its column, as there would be in a table
-    for (const d of [-2, -1, 1, 2]) { const o = lines[l.order + d]; if (o && o.page === l.page && o.column === l.column && Math.abs(o.y - l.y) < l.size * 0.5) return false }
+    for (const d of [-2, -1, 1, 2]) { const o = lines[l.order + d]; if (o && o.page === l.page && o.zone === l.zone && Math.abs(o.y - l.y) < Math.min(l.size, o.size) * 0.5) return false }
     return true
   }
   const could = (l: Line) => {
     const words = l.text.split(' ').length
-    if (letters(l.text).length < 3 || words > 11 || l.text.length > 80 || /[,;]$/.test(l.text)) return false
-    if (!/^[\p{Lu}\d“"'(]/u.test(l.text) || DICE.test(l.text)) return false
+    if (letters(l.text).length < 3 || words > 11 || l.text.length > 80 || /[,;]$/.test(l.text) || CREDIT.test(l.text)) return false
+    if ((!l.caps && !/^[\p{Lu}\d“"'(]/u.test(l.text)) || DICE.test(l.text)) return false
     const big = l.size >= body * 1.2 && !/[.]$/.test(l.text)
-    const capitals = mostlyCapitals(l.text) && l.size >= body * 0.8 && !/[.!?]$/.test(l.text) && !/^(STR|DEX|CON|INT|WIS|CHA)\b/.test(l.text)
+    const capitals = (l.caps || l.loud) && l.size >= body * 0.8 && !/[.!?]$/.test(l.text) && !LABEL.test(l.text)
     return (big || capitals) && alone(l)
   }
 
@@ -186,12 +266,12 @@ export function findEntries(pages: PageText[], bookmarks: { name: string; page: 
     let last = first
     let name = first.text
     // A long name can run onto a second line.
-    while (lines[i + 1] && could(lines[i + 1]) && lines[i + 1].page === first.page && lines[i + 1].column === first.column && Math.abs(lines[i + 1].size - first.size) < first.size * 0.08
+    while (lines[i + 1] && could(lines[i + 1]) && lines[i + 1].page === first.page && lines[i + 1].zone === first.zone && Math.abs(lines[i + 1].size - first.size) < first.size * 0.08
       && lines[i + 1].y - last.y < first.size * 1.5 && name.split(' ').length < 9) { last = lines[++i]; name += ' ' + last.text }
     const next = lines[last.order + 1]
-    const near = next && next.page === last.page && next.column === last.column ? [next.text, lines[last.order + 2]?.text ?? ''].join(' ') : ''
+    const near = next && next.page === last.page && next.zone === last.zone ? [next.text, lines[last.order + 2]?.text ?? ''].join(' ') : ''
     const kind: RefKind = MONSTER.test(near) ? 'monster' : ITEM.test(near) ? 'item' : SPELL.test(near) ? 'spell' : DICE.test(near) ? 'table' : 'section'
-    name = tidyName(mostlyCapitals(name) ? mend(name) : fixMarks(name))
+    name = first.recased ? tidyName(titled(mend(name))) : tidyName(mostlyCapitals(name) ? mend(name) : fixMarks(name))
     if (letters(name).length < 3) continue
     heads.push({ line: first, last, name, size: first.size, kind, inside: BLOCK_PARTS.test(name) || kind === 'table' })
   }
@@ -211,30 +291,42 @@ export function findEntries(pages: PageText[], bookmarks: { name: string; page: 
   }
   heads.sort((a, b) => a.line.order - b.line.order)
 
-  return heads.filter((h) => !BLOCK_PARTS.test(h.name)).map((h) => {
+  // Small headings that come up again and again, like "Background", are parts of whatever they are under.
+  const times = new Map<string, number>()
+  for (const h of heads) if (h.size <= body * 1.05) times.set(h.name, (times.get(h.name) ?? 0) + 1)
+  const minor = (h: Heading) => BLOCK_PARTS.test(h.name) || (h.kind === 'section' && h.size <= body * 1.05 && (times.get(h.name) ?? 0) > 2)
+  // "Lair Actions" in a box of its own isn't part of the text before it.
+  heads.forEach((h, i) => {
+    const under = heads.slice(0, i).filter((x) => !minor(x)).at(-1)
+    if (BLOCK_PARTS.test(h.name) && under && under.kind !== 'monster' && lines[h.line.order - 1]?.zone !== h.line.zone) { h.inside = false; h.boxed = true }
+  })
+  const pageAfter = (n: number) => lines.find((l) => l.page > n)?.page ?? n // past any page that is only a picture
+
+  return heads.filter((h) => h.boxed || !minor(h)).map((h) => {
     // It runs until the next heading that isn't smaller, or for two pages.
     const at = heads.indexOf(h)
     let end = lines.length
     for (const n of heads.slice(at + 1)) {
       if (h.kind === 'table' ? !BLOCK_PARTS.test(n.name) : !n.inside && (h.kind !== 'section' || n.size >= h.size * 0.94 || n.kind !== 'section')) { end = n.line.order; break }
     }
-    const mine = lines.slice(h.line.order, end).filter((l) => l.page <= h.line.page + 1)
+    const box = zones[h.line.zone].box
+    const mine = lines.slice(h.line.order, end).filter((l) => h.boxed ? l.zone === h.line.zone : h.kind === 'monster' ? l.page <= h.line.page + 1 && (box === undefined || zones[l.zone].box === box) : l.page <= pageAfter(h.line.page))
     const areas: Area[] = []
-    const parts = new Map<string, Line[]>() // one for each column of each page
-    for (const l of mine) { const k = `${l.page}/${l.column}`; parts.set(k, [...(parts.get(k) ?? []), l]) }
+    const parts = new Map<string, Line[]>() // one for each column of each page, or box across them
+    for (const l of mine) { const k = `${l.zone}`; parts.set(k, [...(parts.get(k) ?? []), l]) }
     for (const part of parts.values()) {
       if (letters(part.map((l) => l.text).join('')).length < 6) continue // a smudge the scan read as text
-      const { page, column } = part[0]
+      const { page, zone } = part[0]
       const { width, height } = pages[page]
-      const split = splits[page]
-      const here = lines.filter((l) => l.page === page && l.column === column)
+      const { from, to } = zones[zone]
+      const here = lines.filter((l) => l.zone === zone)
       // As wide as the text around it, so tables and indents aren't cut off.
       const left = Math.min(...here.map((l) => l.x)) - 7
       const right = Math.max(...here.map((l) => l.right)) + 7
       const top = part[0].y - part[0].size * 1.05 - (h.bare && part[0] === h.line ? 24 : 3)
       const bottom = Math.max(...part.map((l) => l.y)) + part[part.length - 1].size * 0.45 + 3
-      const x0 = Math.max(0, split !== undefined && column === 1 ? Math.max(left, split - 4) : left)
-      const x1 = Math.min(width, split !== undefined && column === 0 ? Math.min(right, split + 4) : right)
+      const x0 = Math.max(0, from ? Math.max(left, from - 4) : left)
+      const x1 = Math.min(width, to < width ? Math.min(right, to + 4) : right)
       areas.push({ page, x: x0 / width, y: Math.max(0, top) / height, w: (x1 - x0) / width, h: (Math.min(height, bottom) - Math.max(0, top)) / height })
     }
     return { name: h.name, kind: h.kind, page: h.line.page, areas: areas.slice(0, 4), text: prose(h.bare ? mine : mine.slice(h.last.order - h.line.order + 1)) }

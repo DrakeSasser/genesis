@@ -88,7 +88,7 @@ export async function sizeOf(id: string, area: Area) {
 }
 
 /** Draws part of a page. Returns a way to stop. */
-export function draw(canvas: HTMLCanvasElement, id: string, area: Area, width: number, failed: (e: Error) => void) {
+export function draw(canvas: HTMLCanvasElement, id: string, area: Area, width: number, failed: (e: Error) => void, done: () => void) {
   let stop = () => {}
   let on = true
   ;(async () => {
@@ -107,6 +107,7 @@ export function draw(canvas: HTMLCanvasElement, id: string, area: Area, width: n
     canvas.width = paper.width
     canvas.height = paper.height
     canvas.getContext('2d')!.drawImage(paper, 0, 0)
+    done()
   })().catch((e: Error) => { if (on && e.name !== 'RenderingCancelledException') failed(e) })
   return () => { on = false; stop() }
 }

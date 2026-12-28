@@ -43,6 +43,8 @@ To work on the front end with live reload: run `start.cmd`, then `npm run dev` i
 | `comments.json` | Your own comments, and a copy of players' |
 | `beats.json` | The story beats, in order |
 | `maps.json`, `maps/` | Maps and their pins, and their pictures |
+| `world.json` | The book's title |
+| `site.json` | The player site's address, and the key to its comments. Keep it private |
 | `images/` | Pictures. `cover.svg` is for everyone, `cover-dm.svg` for the DM |
 
 If you draw a new cover, use `#f7c843` for the sky, `#2b2838` for the ground and `#fff` for the city, and the Display settings will recolor it.
@@ -109,6 +111,8 @@ Maps and pins start hidden. Show them with **Reveal** in Play, or tick who can s
 - **Link to one** with `[[ref:Name]]`, or the **Book link** button. Clicking it opens that part of the page.
 - **If an article is something from a book,** choose it under **In your books** while editing. You'll see it at the end of the article.
 - **Fix anything it got wrong** with **Fix this entry**. It guesses from headings, so some names and edges will be off.
+- **After an update that finds entries better,** add the same PDF again. That replaces the book's entries, so anything you corrected in it is lost.
+- **Books made for printing** can take a few seconds to draw each page the first time. **Text** shows the words straight away.
 - **The text has to be selectable.** You can still open a scan, but you have to mark out its entries yourself.
 
 **Your books stay on this computer.** Players get plain words where a link is, and nothing else. The books are in `references/`, which is in neither repo, so back that folder up yourself if you've corrected a lot of entries.
