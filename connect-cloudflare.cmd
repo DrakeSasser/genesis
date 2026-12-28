@@ -6,12 +6,18 @@ set WRANGLER_SEND_METRICS=false
 set TOOL=wrangler@4.177.0
 
 echo This connects Genesis to your Cloudflare account, so the player site can update by itself.
-echo You only need to do it once. It needs Node 22.19 or newer.
+echo You only need to do it once, or again if Genesis says to sign in. It needs Node 22.19 or newer.
 echo.
 echo Step 1 of 2: sign in to Cloudflare in the browser window that opens.
 echo.
 call npx --yes %TOOL% login
 if errorlevel 1 goto failed
+if exist world\site.json (
+  echo.
+  echo Signed in. Your site is already set up, so there is nothing else to do.
+  pause
+  exit /b 0
+)
 
 :name
 echo.

@@ -1,6 +1,6 @@
 # Genesis: notes for AI assistants
 
-Read `docs/SPEC.md` before designing anything. Part 1 is what exists, Part 2 is what's next, Part 3 isn't built. **Update it in the same change as the code**, including the decisions table. `README.md` has the layout and commands.
+Read `docs/SPEC.md` before designing anything. Part 1 is what exists, Part 2 is what's next, Part 3 isn't built. **Update it in the same change as the code**, including the decisions table, and the Help pages if people would notice the change. `README.md` has the layout and commands.
 
 - `world/` is the author's private writing, kept out of this repo. Never reword, tidy or "fix" it unless asked for that specific text.
 - The model is "write small, read whole": short articles are the source, the book is compiled. Never make the book editable or keep a second copy.

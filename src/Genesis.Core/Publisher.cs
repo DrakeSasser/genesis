@@ -24,6 +24,7 @@ public sealed partial class Publisher(WorldStore store, string playerApp, string
     private readonly Lock _lock = new();
 
     public string Output => output;
+    public bool HasPublished => store.HasSnapshot;
 
     public List<GroupPreview> Preview()
     {
@@ -98,6 +99,23 @@ public sealed partial class Publisher(WorldStore store, string playerApp, string
         }
     }
 
+    /// <summary>
+    /// For the comment service: each group's link, and which article each heading on its page is. Not part of the site, because the ids aren't for players.
+    /// </summary>
+    public Dictionary<string, (string Key, Dictionary<string, string> Articles)> Map()
+    {
+        lock (_lock)
+        {
+            var world = store.Snapshot.Load().With([.. store.Load().Groups.Select(g => g.Live)]);
+            return world.Groups.ToDictionary(g => g.Link, g =>
+            {
+                var book = BookBuilder.Build(world, g);
+                var anchors = Anchors(book);
+                return (g.Key, book.Chapters.SelectMany(c => c.Items).Where(i => i.Id is not null).ToDictionary(i => anchors[i.Anchor], i => i.Id!));
+            });
+        }
+    }
+
     private void WriteSiteLocked()
     {
         CheckFolder();
@@ -126,13 +144,9 @@ public sealed partial class Publisher(WorldStore store, string playerApp, string
         }
     }
 
-    /// <summary>
-    /// A group's book with everything that only matters to the DM taken off: other groups' names, word counts
-    /// (which include hidden text) and file ids (which can keep an article's old name).
-    /// </summary>
-    private static Book PlayerBook(World world, Reader group)
+    /// <summary>What each heading is called on the player's page, made from visible names only.</summary>
+    private static Dictionary<string, string> Anchors(Book book)
     {
-        var book = BookBuilder.Build(world, group);
         var anchors = new Dictionary<string, string>();
         var used = new HashSet<string>();
         foreach (var i in book.Chapters.SelectMany(c => c.Items))
@@ -142,6 +156,17 @@ public sealed partial class Publisher(WorldStore store, string playerApp, string
             for (var n = 2; !used.Add(anchor); n++) anchor = $"a-{name}-{n}";
             anchors[i.Anchor] = anchor;
         }
+        return anchors;
+    }
+
+    /// <summary>
+    /// A group's book with everything that only matters to the DM taken off: other groups' names, word counts
+    /// (which include hidden text) and file ids (which can keep an article's old name).
+    /// </summary>
+    private static Book PlayerBook(World world, Reader group)
+    {
+        var book = BookBuilder.Build(world, group);
+        var anchors = Anchors(book);
         string Links(string t) => AnchorPattern().Replace(t, m => $"](#{anchors.GetValueOrDefault(m.Groups[1].Value, "top")})");
         List<BookBlock> Fix(IReadOnlyList<BookBlock> blocks) => [.. blocks.Select(b => b with { Text = Links(b.Text), Rows = b.Rows?.Select(r => r with { Value = Links(r.Value) }).ToList() })];
         var chapters = book.Chapters.Select(c => c with

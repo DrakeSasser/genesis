@@ -4,10 +4,15 @@
   import BeatEditor from './lib/BeatEditor.svelte'
   import BeatsPage from './lib/BeatsPage.svelte'
   import BookView from './lib/BookView.svelte'
+  import CommentLayer from './lib/CommentLayer.svelte'
+  import CommentsPanel from './lib/CommentsPanel.svelte'
+  import { Comments, type Target } from './lib/comments.svelte'
   import Contents from './lib/Contents.svelte'
   import Cover from './lib/Cover.svelte'
   import DisplaySettings from './lib/DisplaySettings.svelte'
   import Editor from './lib/Editor.svelte'
+  import HelpDm from './lib/HelpDm.svelte'
+  import HelpPage from './lib/HelpPage.svelte'
   import FillTodo from './lib/FillTodo.svelte'
   import PaneToggle from './lib/PaneToggle.svelte'
   import PlayerView from './lib/PlayerView.svelte'
@@ -32,12 +37,43 @@
   let watching = false
   let todos = $state.raw<Todo[]>([])
   let beats = $state.raw<Beat[]>([])
-  let page = $state<'book' | 'beats'>('book')
+  let page = $state<'book' | 'beats' | 'help'>('book')
   let bookAt = 0 // where the book was scrolled to when the other page opened
   let fillings = $state.raw<Filling[]>([]) // asked one at a time
   let undo = $state.raw<{ message: string; files: FilledFile[] }>()
 
   let playerView = $state.raw<{ groups: GroupPreview[]; published: boolean }>()
+
+  const idOf = (anchor: string) => book?.chapters.flatMap((c) => c.items).find((i) => i.anchor === anchor)?.id ?? anchor
+  const comments = new Comments({
+    dm: true, load: api.comments,
+    add: async (d) => { await api.comment({ article: idOf(d.article), quote: d.quote, nth: d.nth, text: d.text, audience: d.audience }) },
+    reply: async (thread, text) => { await api.commentAction('reply', { thread, text }) },
+    resolve: async (thread, resolved) => { await api.commentAction('resolve', { thread, resolved }) },
+    remove: async (thread, note) => { await api.commentAction('delete', { thread, note }) },
+  })
+  function comment(target: Target | undefined, active?: string) {
+    comments.target = target
+    comments.active = active
+    if (page === 'help') show('book')
+    if (panel?.kind !== 'comments') open({ kind: 'comments' })
+  }
+  /** The bubble beside an article: its first comment, or a new one if it has none. */
+  function commentOn(anchor: string) {
+    const first = comments.threads.find((t) => t.article === anchor && !t.resolved)
+    comment(first ? undefined : { article: anchor, quote: '', nth: 0 }, first?.id)
+  }
+  /** Turning comments on uploads the site again, so wait until the service answers. */
+  async function turnOnComments() {
+    await api.commentsOn()
+    await watchSite()
+    for (let n = 0; n < 20; n++) {
+      await comments.refresh()
+      if (comments.state === 'on') return
+      await new Promise((r) => setTimeout(r, 3000))
+    }
+    throw new Error("It's turned on, but not answering yet. Give it a few minutes, then reopen this.")
+  }
 
   const groups = $derived(book?.readers.filter((r) => r.id !== 'dm') ?? [])
 
@@ -46,17 +82,17 @@
     await tick()
   }
 
-  async function show(next: 'book' | 'beats') {
+  async function show(next: typeof page) {
     if (page === next) return
     if (page === 'book') bookAt = scrollY
     page = next
     await tick()
     scrollTo(0, next === 'book' ? bookAt : Math.min(scrollY, document.querySelector('.cover')?.clientHeight ?? 0))
   }
-  /** A link to an article, followed from the story beats page or its search box. */
+  /** A link to an article, followed from another page or its search box. */
   async function followed(e: MouseEvent) {
     const to = page !== 'book' && (e.target as Element).closest?.('a[href^="#"]')?.getAttribute('href')
-    if (!to) return
+    if (!to || to.startsWith('#help-')) return
     e.preventDefault()
     await show('book')
     document.getElementById(to.slice(1))?.scrollIntoView()
@@ -212,6 +248,8 @@
     try { await refresh() } catch (e) { error = (e as Error).message; return }
     document.title = book!.title + ' - Genesis'
     watchSite()
+    comments.refresh()
+    setInterval(() => { if (document.visibilityState === 'visible' && comments.state !== 'off' && comments.state !== 'ready') comments.refresh() }, 20_000)
     if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView()
   })
 </script>
@@ -236,9 +274,11 @@
         <button onclick={() => open({ kind: 'outline' })}>Outline</button>
         <button aria-pressed={page === 'beats'} onclick={() => show(page === 'beats' ? 'book' : 'beats')}>Story beats</button>
         <button onclick={() => open({ kind: 'todos' })}>To-dos{#if todos.length} <span class="count">{todos.reduce((n, t) => n + t.places.length, 0)}</span>{/if}</button>
+        <button onclick={() => comment(undefined)}>Comments{#if comments.fresh} <span class="count">{comments.fresh}<span class="sr"> new</span></span>{/if}</button>
         <button onclick={() => open({ kind: 'publish' })}>Players</button>
         <button onclick={() => open({ kind: 'qa' })}>QA</button>
         <button class="add" onclick={newHere}>New article</button>
+        <button aria-pressed={page === 'help'} onclick={() => { if (page === 'help') show('book'); else if (leave()) { panel = undefined; dirty = false; show('help') } }}>Help</button>
         <DisplaySettings bind:colors />
       </div>
     </div>
@@ -253,9 +293,11 @@
     <div class="view">
       <Contents {book} />
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-      <main hidden={page !== 'book'} onclick={clicked} onkeydown={pressed} {@attach tips}><BookView {book} {seams} {open} beat={(id) => { const b = beats.find((x) => x.id === id); if (b) reach(b) }} /></main>
+      <main hidden={page !== 'book'} onclick={clicked} onkeydown={pressed} {@attach tips}><BookView {book} {seams} {open} beat={(id) => { const b = beats.find((x) => x.id === id); if (b) reach(b) }} comment={commentOn} counts={comments.openIn} /></main>
+      {#if page === 'book'}<CommentLayer {comments} {book} start={(t) => comment(t)} openThread={(id) => comment(undefined, id)} />{/if}
       {#if page === 'beats'}<main class="beats"><BeatsPage {beats} {groups} {reach} edit={(beat) => open({ kind: 'beat', beat })} add={() => open({ kind: 'beat' })} go={goToArticle} changed={refresh} /></main>{/if}
-      {#if panel}{#key opened}{#if panel.kind === 'publish'}<PublishPanel {site} changed={() => saved()} sent={watchSite} {close} />{:else if panel.kind === 'reveal'}<RevealPanel title={panel.title} items={panel.items} beat={panel.beat} start={panel.group} {groups} {site} done={async () => { await saved(); watchSite() }} {close} />{:else if panel.kind === 'beat'}<BeatEditor beat={panel.beat} bind:dirty saved={refresh} {close} />{:else if panel.kind === 'qa'}<QaPanel view={(groups, published) => (playerView = { groups, published })} {close} />{:else if panel.kind === 'todos'}<TodoPanel {todos} {fill} go={goTo} edit={editPlace} {close} />{:else}<Editor {panel} {book} bind:dirty {saved} {open} {close} />{/if}{/key}{/if}
+      {#if page === 'help'}<main class="guide"><HelpPage back={() => show('book')} intro="The first half is exactly what your players see under Help. Yours follows it.">{#snippet more()}<HelpDm />{/snippet}</HelpPage></main>{/if}
+      {#if panel}{#key opened}{#if panel.kind === 'publish'}<PublishPanel {site} changed={() => saved()} sent={watchSite} {close} />{:else if panel.kind === 'reveal'}<RevealPanel title={panel.title} items={panel.items} beat={panel.beat} start={panel.group} {groups} {site} done={async () => { await saved(); watchSite() }} {close} />{:else if panel.kind === 'beat'}<BeatEditor beat={panel.beat} bind:dirty saved={refresh} {close} />{:else if panel.kind === 'comments'}<CommentsPanel {comments} {book} turnOn={turnOnComments} {close} />{:else if panel.kind === 'qa'}<QaPanel view={(groups, published) => (playerView = { groups, published })} {close} />{:else if panel.kind === 'todos'}<TodoPanel {todos} {fill} go={goTo} edit={editPlace} {close} />{:else}<Editor {panel} {book} bind:dirty {saved} {open} {close} />{/if}{/key}{/if}
     </div>
     {#if playerView}<PlayerView {...playerView} close={() => (playerView = undefined)} />{/if}
     {#if fillings.length}{#key fillings[0]}<FillTodo filling={fillings[0]} done={filledIn} close={(f) => (fillings = fillings.filter((x) => x !== f))} />{/key}{/if}

@@ -505,6 +505,57 @@ Check("Players never get beats, their notes or anyone's progress", w =>
     Has(System.Text.Json.JsonSerializer.Serialize(w.Book("dm").Item2), "comes ashore");
 });
 
+Check("Comments are matched to what each group can read", w =>
+{
+    w.Fixture();
+    w.Store.EnsureLinks();
+    var world = w.Store.Load();
+    string By(string article, string quote) => string.Join(",", Comments.SeenBy(world, article, quote).Select(g => g.Name));
+    Equal("Tuesday,Sunday", By("place/town", "Public WORDS, ada"));
+    Equal("Tuesday", By("place/town", "Learned secret"));
+    Equal("", By("place/town", "Other secret"));
+    Equal("Tuesday,Sunday", By("place/town", "")); // the article itself
+    Equal("", By("person/rook", ""));
+    Equal("Hidden Order", string.Join(",", Comments.Leaks(world, world.Groups, "Is this the hidden order?")));
+    Equal("cafe12ß", Comments.Letters("Café, 12 ß!"));
+});
+
+Check("The DM's own comments stay on this computer, whatever the site sends", w =>
+{
+    w.Fixture();
+    var id = w.Store.AddPrivateComment("place/town", "Other secret", 0, " Use this later ");
+    CommentThread T(string i) => new(i, "k", "place/town", "", 0, "everyone", null, 1);
+    CommentNote N(string i) => new("n" + i, i, "k", false, "Sam", "Hi", 1);
+    w.Store.KeepSiteComments([T("a"), T(id)], [N("a"), N(id)]); // even if it claims the same id
+    var f = w.Store.ReadComments();
+    Equal($"{id},a", string.Join(",", f.Threads.Select(t => t.Id)));
+    Equal("Use this later,Hi", string.Join(",", f.Notes.Select(n => n.Text)));
+    w.Store.KeepSiteComments([], []);
+    Equal(1, w.Store.ReadComments().Threads.Count);
+    var p = w.Publisher(out var output);
+    p.Publish();
+    foreach (var file in Directory.EnumerateFiles(output, "*", SearchOption.AllDirectories)) foreach (var s in new[] { "Use this later", "Sam", "\"key\"" }) Lacks(File.ReadAllText(file), s);
+    w.Store.DeletePrivately(id, f.Notes[0].Id);
+    Equal(0, w.Store.ReadComments().Threads.Count);
+    Throws<InvalidEditException>(() => w.Store.AddPrivateComment("place/town", "", 0, "  "));
+});
+
+Check("The comment service is told only what each page shows", w =>
+{
+    w.Fixture();
+    var p = w.Publisher(out _);
+    p.Publish();
+    var tuesday = w.Store.Load().Groups.Single(g => g.Id == "tuesday");
+    var (key, articles) = p.Map()[tuesday.Link];
+    Equal("a-town=place/town", string.Join(",", articles.Select(a => $"{a.Key}={a.Value}")));
+    True(key == tuesday.Key && key.Length == 20, "has its own key");
+    w.Store.ReplaceLink("tuesday");
+    Equal(key, w.Store.Load().Groups.Single(g => g.Id == "tuesday").Key); // a new link keeps the group's comments
+    w.Store.DeleteGroup("tuesday");
+    w.Store.AddGroup("Tuesday");
+    True(w.Store.Load().Groups.Single(g => g.Name == "Tuesday").Key != key, "a new group with an old name starts empty");
+});
+
 Check("Recent items are newest first", w =>
 {
     var id = w.Store.AddGroup("Fridays");

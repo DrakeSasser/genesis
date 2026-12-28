@@ -1,12 +1,16 @@
 <script lang="ts">
   import type { Book, Item, Panel } from './api'
   import Blocks from './Blocks.svelte'
+  import Icon from './Icon.svelte'
+  import { tip } from './tip'
 
-  let { book, seams, open, beat }: { book: Book; seams: boolean; open: (p: Panel) => void; /** Opens a story beat by id. */ beat?: (id: string) => void } = $props()
+  let { book, seams, open, beat, comment, counts }: { book: Book; seams: boolean; open: (p: Panel) => void; /** Opens a story beat by id. */ beat?: (id: string) => void
+    /** Opens the comments on an article, by its anchor. Absent when there are no comments here. */ comment?: (anchor: string) => void; /** Open comments on each article. */ counts?: Map<string, number> } = $props()
   const dm = $derived(book.reader === 'dm')
 
   const revealArticle = (i: Item) => open({ kind: 'reveal', title: `${i.name}, without its DM-only parts`, items: [{ article: i.id! }] })
   const revealPart = (i: Item) => (dm ? (index: number) => open({ kind: 'reveal', title: `One DM-only part of ${i.name}`, items: [{ article: i.id!, index }] }) : undefined)
+  const openOn = (i: Item) => counts?.get(i.anchor) ?? 0
   const level = (depth: number) => 'h' + Math.min(3 + depth, 5)
 </script>
 
@@ -30,12 +34,15 @@
         <svelte:element this={level(i.depth)} class="grp" id={i.anchor}>{i.name}</svelte:element>
       {:else}
         <article id={i.anchor} class={{ run: i.runIn, lead: i.lead }}>
-          {#if dm}
-            <div class="acts">
+          {#if dm || comment}
+            <div class={{ acts: true, some: counts?.has(i.anchor) }}>
+              {#if comment}<button class="cmt" aria-label="Comments on {i.name}{openOn(i) ? `: ${openOn(i)} open` : ''}" onclick={() => comment(i.anchor)} {@attach tip(openOn(i) ? `${openOn(i)} open ${openOn(i) === 1 ? 'comment' : 'comments'}` : 'Comment on this article')}><Icon name="comment" />{#if openOn(i)}{openOn(i)}{/if}</button>{/if}
+              {#if dm}
               <button aria-label="Reveal {i.name}" onclick={() => revealArticle(i)}>Reveal</button>
               <button aria-label="Edit {i.name}" onclick={() => open({ kind: 'article', id: i.id! })}>Edit</button>
+              {/if}
             </div>
-            {#if seams}<span class="seam">{i.id}, {i.words} words, {i.knownBy.length ? 'known by ' + i.knownBy.join(', ') : 'hidden from every group'}</span>{/if}
+            {#if seams && dm}<span class="seam">{i.id}, {i.words} words, {i.knownBy.length ? 'known by ' + i.knownBy.join(', ') : 'hidden from every group'}</span>{/if}
           {/if}
           {#if !i.runIn && !i.lead}
             <svelte:element this={level(i.depth)}>{i.name.replace(/^(Feat|Metamagic|Warlock): (.*)$/, '$2 ($1)')}</svelte:element>

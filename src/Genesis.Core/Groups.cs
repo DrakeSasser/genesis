@@ -19,7 +19,7 @@ public sealed partial class WorldStore
         var slug = World.Slug(name) is { Length: > 0 } s ? s : "group";
         var id = slug;
         for (var n = 2; id == Reader.Dm.Id || groups.Any(g => Id(g) == id); n++) id = $"{slug}-{n}";
-        groups.Add(new JsonObject { ["id"] = id, ["name"] = name, ["articles"] = new JsonArray(), ["parts"] = new JsonArray(), ["link"] = Publisher.NewLink() });
+        groups.Add(new JsonObject { ["id"] = id, ["name"] = name, ["articles"] = new JsonArray(), ["parts"] = new JsonArray(), ["link"] = Publisher.NewLink(), ["key"] = Publisher.NewLink() });
         return id;
     });
 

@@ -2,6 +2,9 @@
 /world/
 /publish/
 
+# Left by Cloudflare's tool. It has your account's name in it.
+.wrangler/
+
 bin/
 obj/
 .vs/
@@ -9,4 +12,5 @@ obj/
 node_modules/
 src/Genesis.Api/wwwroot/
 src/Genesis.Api/player/
+src/Genesis.Api/worker/
 *.tmp

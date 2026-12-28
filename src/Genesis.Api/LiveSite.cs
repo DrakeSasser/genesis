@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -18,15 +19,79 @@ internal sealed partial class LiveSite(Publisher publisher, IConfiguration confi
     /// <summary>Keep in step with connect-cloudflare.cmd. A fixed version means it is only downloaded once.</summary>
     public const string Tool = "wrangler@4.177.0";
 
-    private sealed record Settings(string Project, string? Address);
+    private sealed record Settings(string Project, string? Address, string? Database = null, string? CommentKey = null);
 
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true, DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
     private static readonly TimeSpan[] Retries = [TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(20), TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(3)];
     private readonly Channel<bool> _asked = Channel.CreateBounded<bool>(new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropWrite });
     private readonly string _settingsPath = Path.Combine(Path.GetFullPath(config["Genesis:WorldPath"] ?? "../../world", env.ContentRootPath), "site.json");
     private volatile SiteStatus _status = new("idle", null, null, null);
 
     public SiteStatus Status => Read() is { } s ? _status with { Address = s.Address ?? $"https://{s.Project}.pages.dev" } : new("off", null, null, null);
+
+    /// <summary>Where the comment service is and the key to it, or null if comments aren't turned on.</summary>
+    public (string Address, string Key)? Comments => Read() is { Database: not null, CommentKey: { } key } s ? (s.Address ?? $"https://{s.Project}.pages.dev", key) : null;
+
+    private static string DatabaseName(string project) => project + "-comments";
+
+    /// <summary>Makes the comment database, once, and sends the site with the comment service in it.</summary>
+    public async Task TurnOnComments(CancellationToken stop)
+    {
+        var settings = Read() ?? throw new InvalidEditException("Connect to Cloudflare first, by running connect-cloudflare.cmd.");
+        if (!publisher.HasPublished) throw new InvalidEditException("Publish once first, then turn on comments.");
+        if (settings.Database is null)
+        {
+            var name = DatabaseName(settings.Project);
+            var folder = Directory.CreateTempSubdirectory("genesis-").FullName; // somewhere empty, so the tool finds no settings to change
+            string? id;
+            try
+            {
+                var (_, output) = await Run(folder, ["d1", "create", name], stop);
+                id = DatabaseIdPattern().Match(output) is { Success: true } made ? made.Value : null;
+                if (id is null) // it may be left over from an earlier try
+                {
+                    var (_, list) = await Run(folder, ["d1", "info", name, "--json"], stop);
+                    id = DatabaseIdPattern().Match(list) is { Success: true } found ? found.Value : null;
+                    if (id is null)
+                    {
+                        log.LogWarning("Making the comment database failed:\n{Output}\n{List}", output, list);
+                        throw new InvalidEditException(NeedsSignIn(output) ? "Cloudflare needs you to sign in again. Run connect-cloudflare.cmd." : "Cloudflare didn't make the comment database. The Genesis window has the details.");
+                    }
+                }
+            }
+            catch (Win32Exception) { throw new InvalidEditException("Node.js wasn't found, and this needs it."); }
+            finally { Directory.Delete(folder, true); }
+            Save(settings with { Database = id, CommentKey = settings.CommentKey ?? Publisher.NewLink() + Publisher.NewLink() });
+        }
+        publisher.WriteSite(); // the page players have may be from before comments existed
+        Send();
+    }
+
+    private static bool NeedsSignIn(string output) =>
+        output.Contains("CLOUDFLARE_API_TOKEN") || output.Contains("wrangler login") || output.Contains("Authentication error") || output.Contains("[code: 10000]");
+
+    private void Save(Settings s) => File.WriteAllText(_settingsPath, JsonSerializer.Serialize(s, Json) + "\n");
+
+    /// <summary>
+    /// Adds the comment service beside the pages. The tool sends _worker.js as a program and never as a file anyone can open.
+    /// It is only added to this temporary copy, so a publish folder uploaded by hand can't include it.
+    /// </summary>
+    private void AddCommentService(string work, Settings s)
+    {
+        var program = File.ReadAllText(Path.Combine(env.ContentRootPath, "worker", "worker.js"));
+        var data = JsonSerializer.Serialize(new
+        {
+            dm = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(s.CommentKey!))),
+            groups = publisher.Map().ToDictionary(g => g.Key, g => new { key = g.Value.Key, articles = g.Value.Articles }),
+        });
+        File.WriteAllText(Path.Combine(work, "site", "_worker.js"), program.Replace("__GENESIS_SITE__", data));
+        File.WriteAllText(Path.Combine(work, "site", "_routes.json"), """{"version":1,"include":["/api/*"],"exclude":[]}""");
+        File.WriteAllText(Path.Combine(work, "wrangler.json"), JsonSerializer.Serialize(new
+        {
+            name = s.Project, pages_build_output_dir = "site", compatibility_date = "2026-01-01",
+            d1_databases = new[] { new { binding = "DB", database_name = DatabaseName(s.Project), database_id = s.Database } },
+        }));
+    }
 
     /// <summary>Sends the site as soon as possible. Does nothing if Cloudflare isn't set up.</summary>
     public void Send()
@@ -65,16 +130,18 @@ internal sealed partial class LiveSite(Publisher publisher, IConfiguration confi
         {
             if (Read() is not { } settings) return ("Cloudflare isn't set up.", true);
             publisher.CopySite(Path.Combine(work, "site"));
+            File.Delete(Path.Combine(work, "wrangler.json"));
+            if (settings is { Database: not null, CommentKey: not null }) AddCommentService(work, settings);
             var (code, output) = await Run(work, ["pages", "deploy", "site", "--project-name", settings.Project, "--branch", "main", "--commit-dirty=true"], stop);
             if (code == 0)
             {
                 // The address can differ from the project's name if someone else already had it.
                 if (AddressPattern().Match(output) is { Success: true } m && $"https://{m.Groups[1].Value}" is var address && address != settings.Address)
-                    await File.WriteAllTextAsync(_settingsPath, JsonSerializer.Serialize(settings with { Address = address }, Json), stop);
+                    Save((Read() ?? settings) with { Address = address });
                 return (null, false);
             }
             log.LogWarning("Sending the player site failed:\n{Output}", output);
-            if (output.Contains("CLOUDFLARE_API_TOKEN") || output.Contains("wrangler login") || output.Contains("Authentication error") || output.Contains("[code: 10000]"))
+            if (NeedsSignIn(output))
                 return ("Cloudflare needs you to sign in again. Run connect-cloudflare.cmd.", true);
             if (output.Contains("does not exist") || output.Contains("Project not found")) return ($"Cloudflare has no project called {settings.Project}. Run connect-cloudflare.cmd.", true);
             return ("Couldn't reach Cloudflare.", false);
@@ -130,6 +197,7 @@ internal sealed partial class LiveSite(Publisher publisher, IConfiguration confi
         catch (JsonException) { return null; }
     }
 
+    [GeneratedRegex("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")] private static partial Regex DatabaseIdPattern();
     [GeneratedRegex("^[a-z0-9][a-z0-9-]{0,57}$")] private static partial Regex ProjectPattern();
     [GeneratedRegex(@"https://[0-9a-f]{6,}\.([a-z0-9-]+\.pages\.dev)")] private static partial Regex AddressPattern();
     [GeneratedRegex(@"\x1b\[[0-9;]*m")] private static partial Regex ColorPattern();

@@ -8,6 +8,9 @@ public sealed record Reader(string Id, string Name, bool IsDm, IReadOnlySet<stri
     /// <summary>What was revealed and when, oldest first.</summary>
     public IReadOnlyList<Learned> Learned { get; init; } = [];
 
+    /// <summary>Random, and never reused. Comments are kept under this, so a new group with an old name doesn't inherit them.</summary>
+    public string Key { get; init; } = "";
+
     /// <summary>The story beats this group has reached.</summary>
     public IReadOnlyList<Reached> Reached { get; init; } = [];
 

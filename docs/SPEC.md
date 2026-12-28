@@ -16,10 +16,10 @@ A personal app for writing a D&D campaign book: a setting, its people and factio
 
 | | DM | Player |
 |---|---|---|
-| What it is | The app, running on the DM's computer | A read-only website made for one group |
+| What it is | The app, running on the DM's computer | A website made for one group. Its book is read-only |
 | Way in | `http://localhost:5210`, on that computer only. No login | That group's private link, on any device |
 | Holds | The whole world, read live from files | Only what that group has learned |
-| Can do | Write, reveal, publish, fill in to-dos, manage groups | Read, search, change display settings, see Recently learned |
+| Can do | Write, reveal, publish, comment, fill in to-dos, manage groups | Read, search, comment, change display settings, see Recently learned |
 
 There are no accounts or roles. The two are separate programs with separate data.
 
@@ -51,6 +51,8 @@ There are no accounts or roles. The two are separate programs with separate data
 | Recently learned | A player's last five reveals, and a notice when something new arrives | 5 |
 | Who can see it | Checkboxes for all players or single groups, when creating or editing an article | 5 |
 | QA: player view | The real player page for any group, as it is now or after publishing, at computer or phone size | 8 |
+| Comments | On any text or article, by the DM and players, for everyone or only the DM | 8 |
+| Help | How to use it. Players get their half, and the DM gets both | 9 |
 | Display settings | Text size, font, line length, contents width and colors, per browser | 9 |
 | Contents pane | Collapsible, resizable and hideable | 9 |
 | World Anvil import | `tools/worldanvil_import.py`, a one-time conversion | 14.6 |
@@ -71,11 +73,12 @@ Text always moves in this order: **files, then the filter, then assembly, then t
 | `World.cs` | Everything in the world folder at one moment |
 | `Outline.cs` | Reads and edits the outline text |
 | `BookBuilder.cs` | Assembles a book from readable articles, smooths the joins, and checks for secret names |
-| `WorldStore.cs` | The only code that reads and writes `world/`. `Groups.cs`, `Snapshot.cs` and parts of `Beats.cs` and `Todos.cs` are more of the same class |
+| `WorldStore.cs` | The only code that reads and writes `world/`. `Groups.cs`, `Snapshot.cs` and parts of `Beats.cs`, `Comments.cs` and `Todos.cs` are more of the same class |
 | `Groups.cs` | Player groups and what each has learned |
 | `Snapshot.cs` | The copy of the world as last published |
 | `Revealer.cs` | Previews, makes and takes back reveals |
 | `Publisher.cs` | Writes the player site |
+| `Comments.cs` | Comments: the DM's own, the copy of players', and which groups can read the text one is on |
 | `Beats.cs` | Story beats: what each reveals, and how far each group has got |
 | `Todos.cs` | Finds, fills in and restores `{todo}` markers, and works out what an edit replaced |
 
@@ -84,7 +87,8 @@ Text always moves in this order: **files, then the filter, then assembly, then t
 | File | Job |
 |---|---|
 | `Program.cs` | All the endpoints, under `/api` |
-| `LiveSite.cs` | Uploads the player site in the background, with retries |
+| `LiveSite.cs` | Uploads the player site in the background, with retries. Makes the comment database and adds the comment service |
+| `CommentLink.cs` | Talks to the comment service, and checks what the DM sends |
 
 ### Genesis.Web: the pages
 
@@ -103,7 +107,14 @@ Text always moves in this order: **files, then the filter, then assembly, then t
 | `api.ts` | Every server call, and the shapes of the data |
 | `markdown.ts` | Turns article text into safe HTML, and runs search |
 | `theme.ts`, `text.ts`, `layout.svelte.ts`, `fonts.ts`, `app.css` | Colors, fonts and sizes, layout, styles |
+| `CommentsPanel.svelte`, `CommentLayer.svelte`, `NamePrompt.svelte`, `comments.svelte.ts` | Comments, on both pages |
+| `quote.ts` | Decides whether some text is in an article. Shared with the comment service |
+| `HelpPage.svelte`, `HelpPlayer.svelte`, `HelpDm.svelte` | Help. The DM's half isn't in the player's build |
 | `place.ts`, `tip.ts` | Keeps the reader's place, and hover text |
+
+### The comment service
+
+`src/Genesis.Web/worker/index.ts`, built to `src/Genesis.Api/worker/worker.js`. It runs on Cloudflare, next to the player pages, with a small database. It answers only addresses starting with `/api/`. The pages stay plain files, so they work if it is down.
 
 ## 4. The world folder
 
@@ -113,10 +124,11 @@ Text always moves in this order: **files, then the filter, then assembly, then t
 | `outline.txt` | `# Title` starts a chapter, `= Title` is a heading, other lines are article names. Two spaces nest a line |
 | `chapters/<chapter>.md` | A chapter's intro and outro |
 | `groups.json` | Each group's name, link, and what it learned and when. `pending` holds articles waiting for the next publish, and `reached` the story beats |
+| `comments.json` | The DM's own comments, and a copy of everyone's from the site |
 | `beats.json` | The story beats, in order. Made the first time one is changed |
 | `images/` | `cover.svg` is for everyone, `cover-dm.svg` for the DM |
 | `world.json` | The title |
-| `site.json` | The Cloudflare project's name and address |
+| `site.json` | The Cloudflare project's name and address, the comment database, and the key to it |
 | `.published/` | The world as last published |
 
 An article's id is its path, such as `person/captain-vey`. It stays the same when the article is renamed, and is never sent to players. Every save is written beside the file and swapped in, so a crash can't leave half a file.
@@ -229,7 +241,29 @@ A beat is a moment when the party learns something. It has a name, and optionall
 - Uploads retry four times. A sign-in or missing-project problem is reported at once.
 - **QA > Enable player view** opens the real player page inside the app. It is the same page and data as the published site, built on request by the same code, and a check compares the two. It is loaded from `127.0.0.1` instead of `localhost`, so its display settings stay separate from the DM's.
 - Player pages look for changes every 20 seconds while open, and on being returned to.
-- **A link is not a password.** Anyone it is forwarded to can read that group's version. A new link turns the old one off. The site asks search engines not to list it.
+- **A link is not a password.** Anyone it is forwarded to can read that group's version, and comment. A new link turns the old one off. The site asks search engines not to list it.
+
+### Comments
+
+The DM turns them on once, under **Comments**. That makes a database in their Cloudflare account and uploads the comment service.
+
+| Written by | Choice | Who gets it |
+|---|---|---|
+| DM | Only you | Nobody. It stays in `comments.json` on the DM's computer and is never sent |
+| DM | Every group that can see this text | Those groups. Refused if no group can see the text, or if it contains a secret name |
+| Player | Your group and the DM | Exactly that. Never another group |
+| Player | Only the DM | The DM, and the browser it was written in |
+
+- **The service decides who gets what.** It leaves things out before sending, and checks every request against the finished page for that group's link. It never relies on the page to hide anything.
+- **A comment follows its text.** If a group can't see the text, it doesn't get the DM's comments on it. If the text changed, a player's own comment stays, without the old words. If the article is taken back, comments on it go too.
+- Replies stay in the group they were written in, even under a DM comment that several groups can see.
+- **Names are labels.** The page asks for one and remembers it in that browser. It isn't checked, so nothing depends on it. A random mark in the browser is what lets someone see and delete their own. Clearing the browser, or using another one, loses that.
+- Each group's comments are kept under a random key, so a new group with an old name starts empty, and a new link keeps the old comments.
+- The DM can resolve or delete anything. Players can resolve their own group's comments and delete their own.
+- At most 10 comments a minute from one browser, and 60 from one group.
+- The database holds the only live copy. Genesis copies it into the world folder each time it looks, as a backup to read. There is no way yet to put that copy back.
+- `_worker.js` lists which article is which, so it must never be a public file. It is added only to the temporary copy being uploaded, never to `publish/`, and the upload tool sends it as a program.
+- The DM's player view doesn't show comments.
 
 ## 9. Accessibility
 
@@ -241,8 +275,15 @@ Players may have any device, age or disability, so this applies to every new scr
 - **Icon buttons** have a spoken name, hover text that also appears on keyboard focus and closes with Escape, and a target of at least 24 px (40 px on touch screens).
 - Anything that can be dragged also works with the keyboard and with plain buttons.
 - On a phone the contents list sits above the book and can't be hidden, so it is never out of reach.
+- Any article can be commented on with a button, for people who can't select text.
 - Nothing scrolls sideways at 200% text, down to a 320 px screen.
 - Choices are saved in that reader's browser and affect nobody else.
+
+### Help
+
+**Update it when a feature changes.** The player half must stay true for someone who has never seen the app. Its comments section only shows when comments are on.
+
+Examples use the Curse of Strahd setting with our own text. The player half must not spoil that campaign: only places and people met early, and nothing secret about them.
 
 ## 10. Decisions
 
@@ -254,12 +295,14 @@ Players may have any device, age or disability, so this applies to every new scr
 | New articles | Hidden until shown | Forgetting to decide must not leak anything |
 | Reveal and publish are separate | A reveal sends one thing, publish sends all edits | Revealing mid-session must not send half-written notes |
 | Knowledge lives in the group | Not in the article | Several groups play the same world |
-| Player site | Static files with secrets already removed | Nothing to break into, and free to host |
+| Player pages | Static files with secrets already removed | Nothing to break into, and free to host |
 | Host | Cloudflare Pages | One command to upload, and unlisted links work |
 | Uploads | Automatic after each reveal or publish | Asked for: no manual step at the table |
 | Choosing who sees an article | Waits for publish | Ticking a box while writing must not leak out with the next reveal |
 | Checking the player's side | The real page, not a lookalike | A preview built separately could be wrong. It replaced the group tabs |
 | Player names | Asked for on the page, not enforced | No accounts wanted. So nothing secret can depend on a name |
+| Where comments live | A small service and database on Cloudflare, apart from the pages | Players need somewhere to write. The book keeps working without it |
+| The DM's private comments | Never leave the DM's computer | They are often about secrets |
 | Secrets for one player | Not planned | They would need a private link or sign-in for each player |
 | Story beats | Their own page, shared by all groups, with progress kept in each group | Progress in one group must not affect another. Leaves room for group profiles |
 | Matching to-dos | Always ask, never change silently | Identical words can need different answers |
@@ -268,7 +311,7 @@ Players may have any device, age or disability, so this applies to every new scr
 
 ## 11. Known limits
 
-- Live updates have been tested against a stand-in for Cloudflare, not yet a real account.
+- Publishing works on a real Cloudflare account since 27 December 2026. Comments have too, from a computer and a phone.
 - The fact fields at the top of an article are not filtered. If a group knows the article, it sees all of them. Markers such as `{dm: }` don't work there.
 - `{dm: }` notes, hooks and pictures can't be revealed. Only whole articles and `:::dm` blocks can.
 - There is one person at the keyboard: no sign-in, and no protection if someone else uses the computer.
@@ -292,26 +335,7 @@ One check makes sure no name from the real world has slipped into the code, docs
 
 In build order. Points marked **Proposed** are not confirmed yet.
 
-### 13.1 Comments
-
-- Like Google Docs: select any text, comment on it, reply, resolve.
-- The writer chooses who sees it: **DM only**, or **everyone**, which means the DM and that player's own group. Groups know different things, so a comment never crosses between them.
-- **Names:** the player page asks for a name the first time it opens, and remembers it in that browser. It labels comments and nothing else. It isn't checked, so it must never decide what someone can see.
-- So a **DM only** comment goes to the DM, and is shown again only in the browser it was written in, never to someone who types the same name.
-- A comment is only shown to people who can see the text it is on, and says so if that text has since changed.
-- **This changes the design.** Until now players only read, so the site could be plain files. Comments need a small program and database on Cloudflare. The server must decide who gets each comment. Sending them all and hiding some in the page would break rule 3.
-- The book stays as static files, so it still works if the comment service is down.
-- **Proposed:** comments are copied back into the world folder, so rule 5 still holds.
-- Test live updates against a real Cloudflare account before starting.
-
-### 13.2 How to use
-
-- One page with two halves. Players see how to read their book. The DM also sees how to write, reveal and publish.
-- Examples use the Curse of Strahd setting, with invented text in our own words.
-- Examples on the player half must not spoil that campaign for someone who hasn't played it.
-- Built after the features it describes.
-
-### 13.3 Group profiles
+### 13.1 Group profiles
 
 Wanted eventually, not scheduled. There will be one group to start with, but nothing should assume that.
 
@@ -319,7 +343,7 @@ Wanted eventually, not scheduled. There will be one group to start with, but not
 - The aim is one living document, with a version for each group. A group's differences sit on top of the shared text and never edit it.
 - **To decide then:** whether a group's note can replace a passage in that group's book, or only be added beside it.
 
-### 13.4 DM on a phone
+### 13.2 DM on a phone
 
 - Wanted, but not if it complicates the rest.
 - **Proposed:** a private connection from the phone to the app on the DM's computer, using an existing tool such as Tailscale. Secrets stay on that computer, and Genesis itself only needs a setting (`AllowedHosts`). The computer has to be on.

@@ -39,6 +39,7 @@ To work on the front end with live reload: run `start.cmd`, then `npm run dev` i
 | `outline.txt` | The order of the book |
 | `chapters/<chapter>.md` | A chapter's optional intro and outro |
 | `groups.json` | Each player group, the articles it knows and the DM-only parts it has learned |
+| `comments.json` | Your own comments, and a copy of players' |
 | `beats.json` | The story beats, in order |
 | `images/` | Pictures. `cover.svg` is for everyone, `cover-dm.svg` for the DM |
 
@@ -88,6 +89,12 @@ To check, open **QA** and choose **Enable player view**. It shows the real playe
 The site holds only what each group has learned. DM text is removed before the files are written, not hidden in the page. A link isn't a password: anyone who has it can read that group's version.
 
 **Without Cloudflare:** Publish still makes the `publish` folder, which you can upload to any web host as plain files.
+
+## Comments
+
+Open **Comments** and choose **Let players comment**. This is a one-time step that adds a small database to your Cloudflare account. The free plan covers it.
+
+After that, anyone can select text and choose **Comment**, or use the speech bubble beside an article's name. Players can write to their group and you, or only to you. Your own "Only you" comments never leave this computer.
 
 ## Not built yet
 

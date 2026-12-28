@@ -1,3 +1,5 @@
+import type { CommentsState, Thread } from './comments.svelte'
+
 export interface NamedId { id: string; name: string }
 export interface Fact { label: string; value: string }
 export interface Block { kind: 'text' | 'dm' | 'hook' | 'read-aloud' | 'stats'; text: string; rows?: Fact[] | null; index?: number | null; knownBy?: string[] | null }
@@ -52,6 +54,7 @@ export type Panel =
   | { kind: 'publish' }
   | { kind: 'todos' }
   | { kind: 'qa' }
+  | { kind: 'comments' }
   | { kind: 'reveal'; title: string; items: RevealItem[]; /** Reaching a story beat, which offers a list to pick from. */ beat?: Beat; group?: string }
   | { kind: 'beat'; beat?: Beat }
   | { kind: 'new'; name: string; after?: NamedId; chapter?: string }
@@ -106,6 +109,10 @@ export const api = {
   moveBeat: (id: string, to: number) => call<{ id: string }>('POST', `beats/${id}/move`, { to }),
   reachBeat: (id: string, group: string, items: RevealItem[]) => call<{ published: boolean }>('POST', `beats/${id}/reach`, { group, items }),
   unreachBeat: (id: string, group: string) => call<{ id: string }>('POST', `beats/${id}/unreach`, { group }),
+  comments: () => call<{ state: CommentsState; message: string | null; threads: Thread[] }>('GET', 'comments'),
+  comment: (c: { article: string; quote: string; nth: number; text: string; audience: string }) => call<{ done: boolean }>('POST', 'comments', c),
+  commentAction: (what: 'reply' | 'resolve' | 'delete', a: { thread: string; note?: string; text?: string; resolved?: boolean }) => call<{ done: boolean }>('POST', 'comments/' + what, { resolved: false, ...a }),
+  commentsOn: () => call<SiteStatus>('POST', 'comments/on', { yes: true }),
   addGroup: (name: string) => call<{ id: string }>('POST', 'groups', { name }),
   renameGroup: (id: string, name: string) => call<{ id: string }>('PUT', 'groups/' + id, { name }),
   deleteGroup: (id: string) => call<{ published: boolean }>('DELETE', 'groups/' + id),

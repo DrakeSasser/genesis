@@ -13,6 +13,7 @@ builder.Services.AddSingleton(new Publisher(store, Path.Combine(builder.Environm
     Path.GetFullPath(builder.Configuration["Genesis:PublishPath"] ?? "../../publish", builder.Environment.ContentRootPath)));
 builder.Services.AddSingleton<Revealer>();
 builder.Services.AddSingleton<LiveSite>();
+builder.Services.AddSingleton<CommentLink>();
 builder.Services.AddHostedService(s => s.GetRequiredService<LiveSite>());
 
 var app = builder.Build();
@@ -110,6 +111,13 @@ api.MapPost("/beats/{id}/reach", (WorldStore store, Revealer r, LiveSite site, s
 });
 api.MapPost("/beats/{id}/unreach", (WorldStore store, string id, BeatGroup g) => { store.Unreach(g.Group, id); return new { id }; });
 
+api.MapGet("/comments", (CommentLink c, CancellationToken stop) => c.Read(stop));
+api.MapPost("/comments", async (CommentLink c, NewComment n, CancellationToken stop) => { await c.Add(n.Article, n.Quote, n.Nth, n.Text, n.Audience == "everyone", stop); return new { done = true }; });
+api.MapPost("/comments/reply", async (CommentLink c, CommentAction a, CancellationToken stop) => { await c.Reply(a.Thread, a.Text ?? "", stop); return new { done = true }; });
+api.MapPost("/comments/resolve", async (CommentLink c, CommentAction a, CancellationToken stop) => { await c.Resolve(a.Thread, a.Resolved, stop); return new { done = true }; });
+api.MapPost("/comments/delete", async (CommentLink c, CommentAction a, CancellationToken stop) => { await c.Delete(a.Thread, a.Note, stop); return new { done = true }; });
+api.MapPost("/comments/on", async (LiveSite site, Confirm _, CancellationToken stop) => { await site.TurnOnComments(stop); return site.Status; });
+
 api.MapPost("/groups", (WorldStore store, GroupName g) => new { id = store.AddGroup(g.Name) });
 api.MapPut("/groups/{id}", (WorldStore store, string id, GroupName g) => { store.RenameGroup(id, g.Name); return new { id }; });
 api.MapDelete("/groups/{id}", (WorldStore store, Publisher p, LiveSite site, string id) => { store.DeleteGroup(id); return Rebuild(store, p, site); });
@@ -170,6 +178,8 @@ static void CopyFolder(string from, string to)
 internal sealed record Confirm(bool Yes);
 internal sealed record RevealRequest(string Group, List<RevealItem> Items);
 internal sealed record GroupName(string Name);
+internal sealed record NewComment(string Article, string Quote, int Nth, string Text, string Audience);
+internal sealed record CommentAction(string Thread, string? Note, string? Text, bool Resolved);
 internal sealed record BeatEdit(string Name, string? Place, string? Note, List<RevealItem> Reveals);
 internal sealed record BeatMove(int To);
 internal sealed record BeatGroup(string Group);

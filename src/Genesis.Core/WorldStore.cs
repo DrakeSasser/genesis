@@ -28,7 +28,7 @@ public sealed partial class WorldStore(string root)
     public string ImagesDir => Path.Combine(root, "images");
 
     private sealed record WorldFile(string Title);
-    private sealed record GroupFile(string Id, string Name, string[] Articles, string[] Parts, string? Link = null, Learned[]? Learned = null, string[]? Pending = null, Reached[]? Reached = null);
+    private sealed record GroupFile(string Id, string Name, string[] Articles, string[] Parts, string? Link = null, Learned[]? Learned = null, string[]? Pending = null, Reached[]? Reached = null, string? Key = null);
 
     public World Load()
     {
@@ -43,13 +43,13 @@ public sealed partial class WorldStore(string root)
             var images = Directory.Exists(ImagesDir) ? Directory.EnumerateFiles(ImagesDir).Select(f => Path.GetFileName(f)!).ToHashSet() : [];
             var world = new World(articles, Outline.Parse(ReadOutline().Text), chapters,
                 [.. groups.Select(g => new Reader(g.Id, g.Name, false, g.Articles.Concat(g.Pending ?? []).ToHashSet(), g.Parts.ToHashSet(), g.Link ?? "")
-                    { Learned = g.Learned ?? [], Reached = g.Reached ?? [], Pending = (g.Pending ?? []).Except(g.Articles).ToHashSet() })], images, ReadTitle());
+                    { Key = g.Key ?? g.Id, Learned = g.Learned ?? [], Reached = g.Reached ?? [], Pending = (g.Pending ?? []).Except(g.Articles).ToHashSet() })], images, ReadTitle());
             world.Beats = ReadBeats(world);
             return world;
         }
     }
 
-    /// <summary>Gives every group its own unguessable link, once. It stays the same until it is deleted from groups.json.</summary>
+    /// <summary>Gives every group its own unguessable link and its key, once.</summary>
     public void EnsureLinks()
     {
         lock (_lock)
@@ -59,6 +59,7 @@ public sealed partial class WorldStore(string root)
             var changed = false;
             foreach (var g in groups.OfType<JsonObject>())
                 if (g["link"]?.ToString() is not { } link || !LinkPattern().IsMatch(link)) { g["link"] = Publisher.NewLink(); changed = true; }
+            foreach (var g in groups.OfType<JsonObject>().Where(g => g["key"] is null)) { g["key"] = Publisher.NewLink(); changed = true; }
             if (changed) Write(GroupsPath, groups.ToJsonString(Json) + "\n");
         }
     }
