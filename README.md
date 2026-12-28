@@ -72,19 +72,19 @@ Then create a private repository on GitHub and push to it. The two repos don't k
 
 A new article is hidden until you say otherwise. Tick **All players** or single groups when you create it, or later when editing. They get it when you next publish. DM-only parts stay hidden either way.
 
-To check, open **QA** and choose **Enable player view**. It shows the real player page for any group, as it is now or as it will be after you publish.
+To check, choose **Play**, then **Player view**. It shows the real player page for any group, as it is now or as it will be after you publish.
 
 ## Players
 
 **Set up once:** run `connect-cloudflare.cmd`. It signs you in to Cloudflare, names the site, and saves that name in `world/site.json`. It needs Node 22.19 or newer. After that, Genesis sends changes by itself.
 
-1. Open **Players**, add your groups, and click **Publish** for the first time.
+1. Open **Settings > Groups** and add your groups. Then choose **Play > Publish** for the first time.
 2. Send each group its link. Links stay the same until you replace them.
-3. While you play, click **Reveal** on any article or DM-only block. You see the exact text first, and open player pages pick it up within about half a minute.
+3. While you play, choose the group at the top of **Play**, then click **Reveal** on any article or DM-only block. You see the exact text first, and open player pages pick it up within about half a minute.
 
 **Reveal and Publish are different on purpose.** A reveal sends only that article, even if you have unfinished edits elsewhere. Publish sends everything you have edited. Genesis remembers what was last published in `world/.published`.
 
-**Story beats** is a page for planning this. Each beat is a moment when the party learns something, with a list of what it reveals. When a group gets there, choose **Mark reached** and you can reveal it all in one step. Each group's progress is kept separately.
+**Story beats** help you plan this. Write them in **Build**. Each beat is a moment when the party learns something, with a list of what it reveals. When a group gets there, open **Story beats** in **Play**, choose **Mark reached** and you can reveal it all in one step. Each group's progress is kept separately.
 
 The site holds only what each group has learned. DM text is removed before the files are written, not hidden in the page. A link isn't a password: anyone who has it can read that group's version.
 
@@ -92,7 +92,7 @@ The site holds only what each group has learned. DM text is removed before the f
 
 ## Comments
 
-Open **Comments** and choose **Let players comment**. This is a one-time step that adds a small database to your Cloudflare account. The free plan covers it.
+Open **Settings > Player site** and choose **Let players comment**. You can turn it off again there. This is a one-time step that adds a small database to your Cloudflare account. The free plan covers it.
 
 After that, anyone can select text and choose **Comment**, or use the speech bubble beside an article's name. Players can write to their group and you, or only to you. Your own "Only you" comments never leave this computer.
 

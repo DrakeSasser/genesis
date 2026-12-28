@@ -3,7 +3,7 @@
   import type { Book } from './api'
   import { show, type Comments, type Thread } from './comments.svelte'
 
-  let { comments, book, close, turnOn }: { comments: Comments; book: Book; close: () => void; /** For the DM: lets players comment. */ turnOn?: () => Promise<void> } = $props()
+  let { comments, book, close, settings }: { comments: Comments; book: Book; close: () => void; /** For the DM: where to let players comment. */ settings?: () => void } = $props()
   const dm = $derived(comments.source.dm)
 
   let text = $state('')
@@ -72,8 +72,8 @@
   <span class="sr" role="status">{said}</span>
   <div class="scroll" bind:this={list}>
     {#if dm && comments.state === 'ready'}
-      <div class="group"><b>Players can't comment yet.</b> Turning this on adds a small database to your Cloudflare account, which the free plan covers. Your own DM-only comments never leave this computer.
-        <p><button type="button" class="save" disabled={busy} onclick={() => run(turnOn!, 'Turned on')}>{busy ? 'Turning on, this can take a minute' : 'Let players comment'}</button></p></div>
+      <div class="group"><b>Players can't comment yet,</b> so only you can see what's written here.
+        <p><button type="button" class="quiet" onclick={settings}>Change this in Settings</button></p></div>
     {:else if dm && comments.state === 'off'}<p class="help">Until the player site is connected, only you can write comments here, and only you can see them.</p>
     {:else if comments.state === 'offline'}<p class="help">{comments.message || "Couldn't reach the comments."} Showing the last ones that arrived.</p>{/if}
 

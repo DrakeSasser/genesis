@@ -19,7 +19,7 @@ internal sealed partial class LiveSite(Publisher publisher, IConfiguration confi
     /// <summary>Keep in step with connect-cloudflare.cmd. A fixed version means it is only downloaded once.</summary>
     public const string Tool = "wrangler@4.177.0";
 
-    private sealed record Settings(string Project, string? Address, string? Database = null, string? CommentKey = null);
+    private sealed record Settings(string Project, string? Address, string? Database = null, string? CommentKey = null, bool? CommentsOff = null);
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true, DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
     private static readonly TimeSpan[] Retries = [TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(20), TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(3)];
@@ -30,7 +30,7 @@ internal sealed partial class LiveSite(Publisher publisher, IConfiguration confi
     public SiteStatus Status => Read() is { } s ? _status with { Address = s.Address ?? $"https://{s.Project}.pages.dev" } : new("off", null, null, null);
 
     /// <summary>Where the comment service is and the key to it, or null if comments aren't turned on.</summary>
-    public (string Address, string Key)? Comments => Read() is { Database: not null, CommentKey: { } key } s ? (s.Address ?? $"https://{s.Project}.pages.dev", key) : null;
+    public (string Address, string Key)? Comments => Read() is { Database: not null, CommentKey: { } key, CommentsOff: not true } s ? (s.Address ?? $"https://{s.Project}.pages.dev", key) : null;
 
     private static string DatabaseName(string project) => project + "-comments";
 
@@ -63,7 +63,16 @@ internal sealed partial class LiveSite(Publisher publisher, IConfiguration confi
             finally { Directory.Delete(folder, true); }
             Save(settings with { Database = id, CommentKey = settings.CommentKey ?? Publisher.NewLink() + Publisher.NewLink() });
         }
+        if (Read() is { CommentsOff: true } off) Save(off with { CommentsOff = null });
         publisher.WriteSite(); // the page players have may be from before comments existed
+        Send();
+    }
+
+    /// <summary>Sends the site without the comment service. The database stays, so turning comments on again brings them back.</summary>
+    public void TurnOffComments()
+    {
+        if (Read() is not { Database: not null } settings) return;
+        Save(settings with { CommentsOff = true });
         Send();
     }
 
@@ -131,7 +140,7 @@ internal sealed partial class LiveSite(Publisher publisher, IConfiguration confi
             if (Read() is not { } settings) return ("Cloudflare isn't set up.", true);
             publisher.CopySite(Path.Combine(work, "site"));
             File.Delete(Path.Combine(work, "wrangler.json"));
-            if (settings is { Database: not null, CommentKey: not null }) AddCommentService(work, settings);
+            if (settings is { Database: not null, CommentKey: not null, CommentsOff: not true }) AddCommentService(work, settings);
             var (code, output) = await Run(work, ["pages", "deploy", "site", "--project-name", settings.Project, "--branch", "main", "--commit-dirty=true"], stop);
             if (code == 0)
             {

@@ -8,6 +8,7 @@ export interface RecentItem { anchor: string; name: string; when: string; blocks
 export interface Item {
   id: string | null; anchor: string; name: string; depth: number; isGroup: boolean; runIn: boolean; lead: boolean; words: number
   knownBy: string[]; facts: Fact[]; blocks: Block[]; /** Story beats that happen here. */ beats?: NamedId[] | null
+  /** Groups in `knownBy` that only get it at the next publish. */ waiting?: string[] | null
 }
 export interface Chapter { slug: string; number: number; title: string; intro: Block[]; outro: Block[]; items: Item[] }
 export interface Book {
@@ -20,6 +21,8 @@ export interface GroupPreview {
   id: string; name: string; link: string; articles: number; published: boolean
   added: string[]; changed: string[]; removed: string[]; gaps: string[]; blocked: string[]
 }
+/** Every group, and what publishing now would change for each. */
+export interface Players { folder: string; groups: GroupPreview[]; published: boolean }
 export interface RevealPreview {
   items: RevealItem[]; known: RevealItem[]; undo: RevealItem[]; shown: { name: string; isNew: boolean; facts: Fact[]; blocks: Block[] }[]
   mentions: { id: string; name: string; secret: boolean }[]; others: { group: string; articles: string[] }[]; notes: string[]; blocked: string[]
@@ -46,18 +49,21 @@ export interface Beat { id: string; name: string; place: NamedId | null; note: s
 export interface BeatEdit { name: string; note: string; place?: string; reveals: RevealItem[] }
 export interface PartInfo { part: string | null; index: number; text: string }
 
+/** Where a new article starts from. */
+export interface NewHere { name: string; after?: NamedId; chapter?: string }
+
+/** Building the world, or playing with a group. Each has its own buttons. */
+export type Mode = 'build' | 'play'
+
 /** What the side panel is showing. */
 export type Panel =
-  | { kind: 'article'; id: string }
+  | { kind: 'article'; id: string; /** Just made, so the cursor goes in the text. */ fresh?: boolean }
   | { kind: 'chapter'; slug: string; title: string; which: 'intro' | 'outro' }
   | { kind: 'outline' }
-  | { kind: 'publish' }
   | { kind: 'todos' }
-  | { kind: 'qa' }
   | { kind: 'comments' }
-  | { kind: 'reveal'; title: string; items: RevealItem[]; /** Reaching a story beat, which offers a list to pick from. */ beat?: Beat; group?: string }
+  | { kind: 'reveal'; title: string; items: RevealItem[]; /** Reaching a story beat, which offers a list to pick from. */ beat?: Beat }
   | { kind: 'beat'; beat?: Beat }
-  | { kind: 'new'; name: string; after?: NamedId; chapter?: string }
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) { super(message) }
@@ -94,7 +100,7 @@ export const api = {
     call<FilledFile[]>('POST', 'todos/fill', { text, with: value, places: places.map(({ where, index, version }) => ({ where, index, version })) }),
   undoFill: (files: FilledFile[]) => call<{ done: boolean }>('POST', 'todos/undo', files),
   outline: () => call<OutlineText>('GET', 'outline'),
-  publishPreview: () => call<{ folder: string; groups: GroupPreview[]; published: boolean }>('GET', 'publish'),
+  publishPreview: () => call<Players>('GET', 'publish'),
   publish: () => call<{ folder: string; groups: GroupPreview[] }>('POST', 'publish', { yes: true }),
   site: () => call<SiteStatus>('GET', 'site'),
   sendSite: () => call<SiteStatus>('POST', 'site', { yes: true }),
@@ -113,6 +119,7 @@ export const api = {
   comment: (c: { article: string; quote: string; nth: number; text: string; audience: string }) => call<{ done: boolean }>('POST', 'comments', c),
   commentAction: (what: 'reply' | 'resolve' | 'delete', a: { thread: string; note?: string; text?: string; resolved?: boolean }) => call<{ done: boolean }>('POST', 'comments/' + what, { resolved: false, ...a }),
   commentsOn: () => call<SiteStatus>('POST', 'comments/on', { yes: true }),
+  commentsOff: () => call<SiteStatus>('POST', 'comments/off', { yes: true }),
   addGroup: (name: string) => call<{ id: string }>('POST', 'groups', { name }),
   renameGroup: (id: string, name: string) => call<{ id: string }>('PUT', 'groups/' + id, { name }),
   deleteGroup: (id: string) => call<{ published: boolean }>('DELETE', 'groups/' + id),

@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, tick } from 'svelte'
   import { api, ApiError, type Article, type Book, type ChapterText, type NamedId, type OutlineText, type Panel, type Replaced } from './api'
   import Access from './Access.svelte'
   import TextBox from './TextBox.svelte'
 
-  let { panel, book, dirty = $bindable(), saved, open, close }: {
+  let { panel, book, dirty = $bindable(), saved, add, close }: {
     panel: Panel; book: Book; dirty: boolean
-    saved: (anchor?: string, filled?: Replaced[], name?: string) => Promise<void>; open: (p: Panel) => void; close: () => void
+    saved: (anchor?: string, filled?: Replaced[], name?: string) => Promise<void>; /** Starts a new article after this one. */ add: (after: NamedId) => void; close: () => void
   } = $props()
 
   let names = $state<NamedId[]>([])
@@ -14,7 +14,6 @@
   let article = $state<Article>()
   let chapter = $state<ChapterText>()
   let outline = $state<OutlineText>()
-  let fresh = $state({ name: '', type: 'person', chapter: '', knownToAll: false, groups: [] as string[] })
   let had = $state<string[]>([])
   const groups = $derived(book.readers.filter((r) => r.id !== 'dm'))
   let status = $state('')
@@ -23,8 +22,9 @@
   let busy = $state(false)
   let clean = $state('')
   let box = $state<TextBox>()
+  let form: HTMLFormElement
 
-  const now = $derived(JSON.stringify(article ?? chapter ?? outline ?? fresh))
+  const now = $derived(JSON.stringify(article ?? chapter ?? outline ?? null))
   const which = $derived(panel.kind === 'chapter' ? panel.which : 'intro')
   $effect(() => { dirty = clean !== '' && now !== clean; if (dirty) status = '' })
 
@@ -34,9 +34,9 @@
       if (panel.kind === 'article') { article = await api.article(panel.id); had = article.groups }
       else if (panel.kind === 'chapter') chapter = await api.chapter(panel.slug)
       else if (panel.kind === 'outline') outline = await api.outline()
-      else if (panel.kind === 'new') fresh = { ...fresh, name: panel.name, chapter: panel.chapter ?? book.chapters[0]?.title ?? '' }
       ;[names, types] = await Promise.all([api.names(), api.types()])
       clean = now
+      if (panel.kind === 'article' && panel.fresh) { await tick(); form.querySelector('textarea')?.focus({ preventScroll: true }) }
     } catch (e) { error = (e as Error).message }
   }
   onMount(load)
@@ -45,13 +45,6 @@
     if (busy) return
     busy = true; error = ''
     try {
-      if (panel.kind === 'new') {
-        const a = await api.createArticle({ name: fresh.name, type: fresh.type, after: panel.after?.name, chapter: fresh.chapter, knownToAll: fresh.knownToAll, groups: $state.snapshot(fresh.groups) })
-        clean = now; dirty = false
-        await saved(a.id.replaceAll('/', '-'))
-        open({ kind: 'article', id: a.id })
-        return
-      }
       const sent = now
       let anchor: string | undefined
       let filled: Replaced[] = []
@@ -90,13 +83,13 @@
   }
 
   const title = $derived(
-    panel.kind === 'article' ? (article?.name ?? '') : panel.kind === 'chapter' ? `${panel.title}: ${panel.which}` : panel.kind === 'outline' ? 'Outline' : 'New article',
+    panel.kind === 'article' ? (article?.name ?? '') : panel.kind === 'chapter' ? `${panel.title}: ${panel.which}` : 'Outline',
   )
 </script>
 
 <svelte:window onkeydown={keys} />
 
-<form class="editor" aria-label={title} onsubmit={(e) => { e.preventDefault(); save() }}>
+<form bind:this={form} class="editor" aria-label={title} onsubmit={(e) => { e.preventDefault(); save() }}>
   <header>
     <h1>{title}</h1>
     <button type="button" class="quiet" onclick={close}>Close</button>
@@ -137,19 +130,11 @@
   {:else if outline}
     <p class="help"><b># Title</b> starts a chapter. <b>= Title</b> is a heading inside it. Every other line is an article's name. Indent two spaces to nest. Move lines to reorder the book.</p>
     <TextBox bind:value={outline.text} names={[]} label="Outline" />
-  {:else if panel.kind === 'new'}
-    <div class="fields">
-      <label class="wide">Name<input id="f-name" bind:value={fresh.name} maxlength="120" required {@attach (e) => e.focus({ preventScroll: true })} /></label>
-      <label>Type<select id="f-type" bind:value={fresh.type}>{#each types as t (t)}<option>{t}</option>{/each}</select></label>
-      {#if panel.after}<p class="help">Goes after {panel.after.name}.</p>
-      {:else}<label>Chapter<select id="f-chapter" bind:value={fresh.chapter}>{#each book.chapters as c (c.slug)}<option>{c.title}</option>{/each}</select></label>{/if}
-      <Access bind:all={fresh.knownToAll} bind:groups={fresh.groups} choices={groups} />
-    </div>
   {/if}
 
   <footer>
-    <button class="save" disabled={busy || !(dirty || panel.kind === 'new')}>{panel.kind === 'new' ? 'Create and write' : 'Save'}</button>
-    <span role="status">{status || (dirty && panel.kind !== 'new' ? 'Unsaved changes' : '')}</span>
-    {#if article}<button type="button" class="quiet" onclick={() => open({ kind: 'new', name: '', after: { id: article!.id, name: article!.name } })}>New article after this</button>{/if}
+    <button class="save" disabled={busy || !dirty}>Save</button>
+    <span role="status">{status || (dirty ? 'Unsaved changes' : '')}</span>
+    {#if article}<button type="button" class="quiet" onclick={() => add({ id: article!.id, name: article!.name })}>New article after this</button>{/if}
   </footer>
 </form>

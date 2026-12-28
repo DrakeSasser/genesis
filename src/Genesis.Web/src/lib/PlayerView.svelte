@@ -2,10 +2,10 @@
   import { onMount } from 'svelte'
   import type { GroupPreview } from './api'
 
-  let { groups, published, close }: { groups: GroupPreview[]; published: boolean; close: () => void } = $props()
+  let { groups, start, published, close }: { groups: GroupPreview[]; /** The group to open on. */ start?: string; published: boolean; close: () => void } = $props()
 
   // svelte-ignore state_referenced_locally
-  let group = $state(groups[0].id)
+  let group = $state(groups.find((g) => g.id === start)?.id ?? groups[0].id)
   // svelte-ignore state_referenced_locally
   let when = $state<'now' | 'next'>(published ? 'now' : 'next')
   let size = $state<'computer' | 'phone'>('computer')
@@ -33,8 +33,8 @@
     <!-- svelte-ignore a11y_autofocus -->
     <button type="button" class="exit" autofocus onclick={() => dialog.close()}>Exit player view</button>
   </div>
-  {#if !published}<p class="say">You haven't published yet, so players have nothing. This is what they would get.</p>
-  {:else if when === 'next' && g.blocked.length}<p class="say">This can't be published yet. {g.blocked.join('. ')}.</p>{/if}
+  {#if when === 'next' && g.blocked.length}<p class="say">This can't be published yet. {g.blocked.join('. ')}.</p>
+  {:else if !published}<p class="say">You haven't published yet, so players have nothing. This is what they would get.</p>{/if}
   <div class={['stage', size]}>
     {#key group + when}<iframe title="{g.name}'s page" src="{site}/preview/{encodeURIComponent(group)}/{when}/"></iframe>{/key}
   </div>

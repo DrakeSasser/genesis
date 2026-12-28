@@ -6,8 +6,9 @@ namespace Genesis.Core;
 public sealed record BookBlock(string Kind, string Text, IReadOnlyList<Fact>? Rows = null, int? Index = null, IReadOnlyList<string>? KnownBy = null);
 public sealed record Fact(string Label, string Value);
 /// <param name="Beats">For the DM: the story beats that happen in this article.</param>
+/// <param name="Waiting">For the DM: which of the groups in KnownBy only get it at the next publish.</param>
 public sealed record BookItem(string? Id, string Anchor, string Name, int Depth, bool IsGroup, bool RunIn, bool Lead, int Words,
-    IReadOnlyList<string> KnownBy, IReadOnlyList<Fact> Facts, IReadOnlyList<BookBlock> Blocks, IReadOnlyList<NamedId>? Beats = null);
+    IReadOnlyList<string> KnownBy, IReadOnlyList<Fact> Facts, IReadOnlyList<BookBlock> Blocks, IReadOnlyList<NamedId>? Beats = null, IReadOnlyList<string>? Waiting = null);
 
 /// <summary>One reveal, newest first on the player's page.</summary>
 public sealed record RecentItem(string Anchor, string Name, DateTimeOffset When, IReadOnlyList<BookBlock> Blocks);
@@ -58,7 +59,8 @@ public static partial class BookBuilder
                     && (blocks.Count == 0 || blocks[0].Kind == "text" && !ListOrHeadingPattern().IsMatch(blocks[0].Text));
                 return new BookItem(a.Id, Anchor(a.Id), a.Name, n.Node.Depth, false, runIn, lead, a.WordCount,
                     reader.IsDm ? [.. world.Groups.Where(g => g.Knows(n.Article)).Select(g => g.Name)] : [],
-                    [.. a.Facts.Select(f => new Fact(f.Label, SmoothText(f.Value, world, readable, reader)))], blocks, reader.IsDm && world.Beats.Where(b => b.Place == n.Article.Id).Select(b => new NamedId(b.Id, b.Name)).ToList() is { Count: > 0 } beats ? beats : null);
+                    [.. a.Facts.Select(f => new Fact(f.Label, SmoothText(f.Value, world, readable, reader)))], blocks, reader.IsDm && world.Beats.Where(b => b.Place == n.Article.Id).Select(b => new NamedId(b.Id, b.Name)).ToList() is { Count: > 0 } beats ? beats : null,
+                    reader.IsDm && world.Groups.Where(g => g.Knows(n.Article) && !g.Live.Knows(n.Article)).Select(g => g.Name).ToList() is { Count: > 0 } waiting ? waiting : null);
             }).ToList();
 
             var showEdges = reader.IsDm || edges.Article.KnownToAll;

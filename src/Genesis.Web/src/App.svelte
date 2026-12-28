@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
-  import { api, type Beat, type Book, type FilledFile, type Filling, type GroupPreview, type Panel, type Replaced, type SiteStatus, type Todo, type TodoPlace } from './lib/api'
+  import { api, type Article, type Beat, type Book, type FilledFile, type Filling, type Mode, type NewHere, type Panel, type Players, type Replaced, type SiteStatus, type Todo, type TodoPlace } from './lib/api'
   import BeatEditor from './lib/BeatEditor.svelte'
   import BeatsPage from './lib/BeatsPage.svelte'
   import BookView from './lib/BookView.svelte'
@@ -9,21 +9,22 @@
   import { Comments, type Target } from './lib/comments.svelte'
   import Contents from './lib/Contents.svelte'
   import Cover from './lib/Cover.svelte'
-  import DisplaySettings from './lib/DisplaySettings.svelte'
   import Editor from './lib/Editor.svelte'
   import HelpDm from './lib/HelpDm.svelte'
   import HelpPage from './lib/HelpPage.svelte'
   import FillTodo from './lib/FillTodo.svelte'
+  import Icon from './lib/Icon.svelte'
+  import NewArticle from './lib/NewArticle.svelte'
   import PaneToggle from './lib/PaneToggle.svelte'
   import PlayerView from './lib/PlayerView.svelte'
   import PublishPanel from './lib/PublishPanel.svelte'
-  import QaPanel from './lib/QaPanel.svelte'
   import RevealPanel from './lib/RevealPanel.svelte'
   import SearchBox from './lib/SearchBox.svelte'
+  import SettingsWindow from './lib/SettingsWindow.svelte'
   import TodoPanel from './lib/TodoPanel.svelte'
   import { hold, measureBar, place } from './lib/place'
   import { load } from './lib/theme'
-  import { tips } from './lib/tip'
+  import { tip, tips } from './lib/tip'
 
   let book = $state.raw<Book>()
   let error = $state('')
@@ -42,7 +43,18 @@
   let fillings = $state.raw<Filling[]>([]) // asked one at a time
   let undo = $state.raw<{ message: string; files: FilledFile[] }>()
 
-  let playerView = $state.raw<{ groups: GroupPreview[]; published: boolean }>()
+  const remembered = {
+    get: (key: string) => { try { return localStorage.getItem(key) } catch { return null } },
+    set: (key: string, value: string | null) => { try { if (value) localStorage.setItem(key, value); else localStorage.removeItem(key) } catch { /* lasts until the page closes */ } },
+  }
+  let mode = $state<Mode>(remembered.get('genesis-mode') === 'play' ? 'play' : 'build')
+  let chosen = $state(remembered.get('genesis-group'))
+  let players = $state.raw<Players>()
+  let playerView = $state(false)
+  // Windows over the page, for short jobs. Longer ones sit beside the book, in `panel`.
+  let making = $state.raw<NewHere>()
+  let publishing = $state(false)
+  let settings = $state<'display' | 'groups' | 'site'>()
 
   const idOf = (anchor: string) => book?.chapters.flatMap((c) => c.items).find((i) => i.anchor === anchor)?.id ?? anchor
   const comments = new Comments({
@@ -63,22 +75,45 @@
     const first = comments.threads.find((t) => t.article === anchor && !t.resolved)
     comment(first ? undefined : { article: anchor, quote: '', nth: 0 }, first?.id)
   }
-  /** Turning comments on uploads the site again, so wait until the service answers. */
-  async function turnOnComments() {
-    await api.commentsOn()
+  /** Either way the site is uploaded again. After turning them on, wait until the service answers. */
+  async function turnComments(on: boolean) {
+    await (on ? api.commentsOn() : api.commentsOff())
     await watchSite()
+    if (!on) return comments.refresh()
     for (let n = 0; n < 20; n++) {
       await comments.refresh()
       if (comments.state === 'on') return
       await new Promise((r) => setTimeout(r, 3000))
     }
-    throw new Error("It's turned on, but not answering yet. Give it a few minutes, then reopen this.")
+    throw new Error("It's turned on, but not answering yet. Give it a few minutes, then look here again.")
   }
 
   const groups = $derived(book?.readers.filter((r) => r.id !== 'dm') ?? [])
+  /** The group being played with. Reveals and the player view start with it. */
+  const group = $derived(groups.find((g) => g.id === chosen) ?? groups[0])
+  const edits = $derived(new Set(players?.groups.flatMap((g) => [...g.added, ...g.changed, ...g.removed])).size)
+  const jobs = $derived(todos.reduce((n, t) => n + t.places.length, 0))
+
+  function pickGroup(id: string) {
+    chosen = id
+    remembered.set('genesis-group', id)
+  }
+  /** Switches the buttons, and closes anything that belongs to the other half. The book stays where it is. */
+  async function setMode(next: Mode) {
+    const closing = panel && panel.kind !== 'comments'
+    if (mode === next || (closing && !leave())) return
+    // On the beats page, keep whichever beat is at the top of the screen.
+    const beat = page === 'beats' && scrollY > 200 ? [...document.querySelectorAll('.line > li')].find((e) => e.getBoundingClientRect().bottom > 160) : undefined
+    const back = page === 'help' ? undefined : hold(beat ?? true)
+    if (closing) { panel = undefined; dirty = false }
+    mode = next
+    remembered.set('genesis-mode', next === 'play' ? next : null)
+    if (back) await back()
+    else await show('book')
+  }
 
   async function refresh() {
-    ;[book, todos, beats] = await Promise.all([api.book(), api.todos(), api.beats()])
+    ;[book, todos, beats, players] = await Promise.all([api.book(), api.todos(), api.beats(), api.publishPreview()])
     await tick()
   }
 
@@ -88,6 +123,12 @@
     page = next
     await tick()
     scrollTo(0, next === 'book' ? bookAt : Math.min(scrollY, document.querySelector('.cover')?.clientHeight ?? 0))
+  }
+  function showHelp() {
+    settings = undefined
+    if (!leave()) return
+    panel = undefined; dirty = false
+    show('help')
   }
   /** A link to an article, followed from another page or its search box. */
   async function followed(e: MouseEvent) {
@@ -104,8 +145,8 @@
     e?.classList.add('flash')
     setTimeout(() => e?.classList.remove('flash'), 1600)
   }
-  function reach(b: Beat, group?: string) {
-    open({ kind: 'reveal', title: b.name, items: b.reveals.filter((x) => !x.missing).map((x) => ({ article: x.article, part: x.part })), beat: b, group })
+  function reach(b: Beat) {
+    open({ kind: 'reveal', title: b.name, items: b.reveals.filter((x) => !x.missing).map((x) => ({ article: x.article, part: x.part })), beat: b })
   }
 
   const leave = () => !dirty || confirm('Leave without saving your changes?')
@@ -231,7 +272,7 @@
     const t = e.target as HTMLElement
     const mark = t.closest('.todo')
     if (mark) fillMark(mark)
-    if (t.classList.contains('missing')) open({ kind: 'new', name: t.textContent ?? '' })
+    if (t.classList.contains('missing')) making = { name: t.textContent ?? '' }
   }
 
   function pressed(e: KeyboardEvent) {
@@ -241,7 +282,12 @@
 
   function newHere() {
     const chapter = place().map((id) => document.getElementById(id)?.closest('section')?.id.slice(3)).find(Boolean)
-    open({ kind: 'new', name: '', chapter: book?.chapters.find((c) => c.slug === chapter)?.title })
+    making = { name: '', chapter: book?.chapters.find((c) => c.slug === chapter)?.title }
+  }
+  async function made(a: Article) {
+    making = undefined
+    await saved(a.id.replaceAll('/', '-'))
+    open({ kind: 'article', id: a.id, fresh: true })
   }
 
   onMount(async () => {
@@ -269,21 +315,31 @@
     <div class="bar" {@attach measureBar}>
       <div>
         <PaneToggle />
+        <div class="mode" role="group" aria-label="What you're doing">
+          <button aria-pressed={mode === 'build'} onclick={() => setMode('build')} {@attach tip('Write and arrange your world')}>Build</button>
+          <button aria-pressed={mode === 'play'} onclick={() => setMode('play')} {@attach tip('Run a session, and look after your groups')}>Play{#if mode === 'build' && comments.fresh} <span class="count">{comments.fresh}<span class="sr"> new comments</span></span>{/if}</button>
+        </div>
         <SearchBox {book} />
-        <button aria-pressed={seams} onclick={() => (seams = !seams)}>Show articles</button>
-        <button onclick={() => open({ kind: 'outline' })}>Outline</button>
-        <button aria-pressed={page === 'beats'} onclick={() => show(page === 'beats' ? 'book' : 'beats')}>Story beats</button>
-        <button onclick={() => open({ kind: 'todos' })}>To-dos{#if todos.length} <span class="count">{todos.reduce((n, t) => n + t.places.length, 0)}</span>{/if}</button>
-        <button onclick={() => comment(undefined)}>Comments{#if comments.fresh} <span class="count">{comments.fresh}<span class="sr"> new</span></span>{/if}</button>
-        <button onclick={() => open({ kind: 'publish' })}>Players</button>
-        <button onclick={() => open({ kind: 'qa' })}>QA</button>
-        <button class="add" onclick={newHere}>New article</button>
-        <button aria-pressed={page === 'help'} onclick={() => { if (page === 'help') show('book'); else if (leave()) { panel = undefined; dirty = false; show('help') } }}>Help</button>
-        <DisplaySettings bind:colors />
+        {#snippet beatsButton(about: string)}<button aria-pressed={page === 'beats'} onclick={() => show(page === 'beats' ? 'book' : 'beats')} {@attach tip(about)}>Story beats</button>{/snippet}
+        {#if mode === 'build'}
+          <button class="sq" aria-label="Show articles" aria-pressed={seams} onclick={() => { const back = hold(true); seams = !seams; back() }} {@attach tip('Show where each article begins, who knows it, and where intros can go')}><Icon name="edges" /></button>
+          <button onclick={() => open({ kind: 'outline' })} {@attach tip('Change the order of the book and its chapters')}>Outline</button>
+          {@render beatsButton('Plan the moments when the party learns something')}
+          <button onclick={() => open({ kind: 'todos' })} {@attach tip('Every gap you still have to fill in')}>To-dos{#if jobs} <span class="count">{jobs}</span>{/if}</button>
+          <button class="add" onclick={newHere} {@attach tip('Write something new. It starts hidden from players')}>New article</button>
+        {:else}
+          {#if group}<select aria-label="Group at the table" value={group.id} onchange={(e) => pickGroup(e.currentTarget.value)} {@attach tip('Who you are playing with. Reveals go to this group')}>{#each groups as g (g.id)}<option value={g.id}>{g.name}</option>{/each}</select>
+          {:else}<button onclick={() => (settings = 'groups')} {@attach tip('Add the first group of players')}>Add a group</button>{/if}
+          {@render beatsButton('How far this group has got, and what to reveal next')}
+          <button onclick={() => comment(undefined)} {@attach tip("Your comments and your players'")}>Comments{#if comments.fresh} <span class="count">{comments.fresh}<span class="sr"> new</span></span>{/if}</button>
+          {#if group}<button onclick={() => (playerView = true)} {@attach tip(`See exactly what ${group.name} see`)}>Player view</button>{/if}
+          <button class="add" onclick={() => { publishing = true; refresh() }} {@attach tip('Send your edits to players. You see what will change first')}>Publish{#if edits} <span class="count">{edits}<span class="sr"> {edits === 1 ? 'change' : 'changes'}</span></span>{/if}</button>
+        {/if}
+        <button class="sq gear" aria-label="Settings" onclick={() => (settings = 'display')} {@attach tip('Settings: display, groups, player site and help')}><Icon name="gear" /></button>
       </div>
     </div>
 
-    {#if book.problems.length}
+    {#if book.problems.length && mode === 'build'}
       <details class="problems">
         <summary>{book.problems.length} to check</summary>
         <ul>{#each book.problems as p (p)}<li>{p}</li>{/each}</ul>
@@ -293,13 +349,22 @@
     <div class="view">
       <Contents {book} />
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-      <main hidden={page !== 'book'} onclick={clicked} onkeydown={pressed} {@attach tips}><BookView {book} {seams} {open} beat={(id) => { const b = beats.find((x) => x.id === id); if (b) reach(b) }} comment={commentOn} counts={comments.openIn} /></main>
+      <main hidden={page !== 'book'} onclick={clicked} onkeydown={pressed} {@attach tips}><BookView {book} {seams} {mode} group={group?.name} {open} beat={(id) => { const b = beats.find((x) => x.id === id); if (b && mode === 'play') reach(b); else if (b) open({ kind: 'beat', beat: b }) }} comment={commentOn} counts={comments.openIn} /></main>
       {#if page === 'book'}<CommentLayer {comments} {book} start={(t) => comment(t)} openThread={(id) => comment(undefined, id)} />{/if}
-      {#if page === 'beats'}<main class="beats"><BeatsPage {beats} {groups} {reach} edit={(beat) => open({ kind: 'beat', beat })} add={() => open({ kind: 'beat' })} go={goToArticle} changed={refresh} /></main>{/if}
+      {#if page === 'beats'}<main class="beats"><BeatsPage {beats} {mode} {groups} {group} {reach} edit={(beat) => open({ kind: 'beat', beat })} add={() => open({ kind: 'beat' })} go={goToArticle} changed={refresh} /></main>{/if}
       {#if page === 'help'}<main class="guide"><HelpPage back={() => show('book')} intro="The first half is exactly what your players see under Help. Yours follows it.">{#snippet more()}<HelpDm />{/snippet}</HelpPage></main>{/if}
-      {#if panel}{#key opened}{#if panel.kind === 'publish'}<PublishPanel {site} changed={() => saved()} sent={watchSite} {close} />{:else if panel.kind === 'reveal'}<RevealPanel title={panel.title} items={panel.items} beat={panel.beat} start={panel.group} {groups} {site} done={async () => { await saved(); watchSite() }} {close} />{:else if panel.kind === 'beat'}<BeatEditor beat={panel.beat} bind:dirty saved={refresh} {close} />{:else if panel.kind === 'comments'}<CommentsPanel {comments} {book} turnOn={turnOnComments} {close} />{:else if panel.kind === 'qa'}<QaPanel view={(groups, published) => (playerView = { groups, published })} {close} />{:else if panel.kind === 'todos'}<TodoPanel {todos} {fill} go={goTo} edit={editPlace} {close} />{:else}<Editor {panel} {book} bind:dirty {saved} {open} {close} />{/if}{/key}{/if}
+      {#if panel}{#key `${opened} ${panel.kind === 'reveal' ? group?.id : ''}`}
+        {#if panel.kind === 'reveal'}<RevealPanel title={panel.title} items={panel.items} beat={panel.beat} group={group?.id ?? ''} {groups} {site} done={async () => { await saved(); watchSite() }} {close} />
+        {:else if panel.kind === 'beat'}<BeatEditor beat={panel.beat} bind:dirty saved={refresh} {close} />
+        {:else if panel.kind === 'comments'}<CommentsPanel {comments} {book} settings={() => (settings = 'site')} {close} />
+        {:else if panel.kind === 'todos'}<TodoPanel {todos} {fill} go={goTo} edit={editPlace} {close} />
+        {:else}<Editor {panel} {book} bind:dirty {saved} add={(after) => (making = { name: '', after })} {close} />{/if}
+      {/key}{/if}
     </div>
-    {#if playerView}<PlayerView {...playerView} close={() => (playerView = undefined)} />{/if}
+    {#if playerView && players?.groups.length}<PlayerView groups={players.groups} published={players.published} start={group?.id} close={() => (playerView = false)} />{/if}
+    {#if making}<NewArticle from={making} {book} created={made} close={() => (making = undefined)} />{/if}
+    {#if publishing}<PublishPanel {players} {site} changed={() => saved()} sent={watchSite} settings={() => { publishing = false; settings = 'groups' }} close={() => (publishing = false)} />{/if}
+    {#if settings}<SettingsWindow start={settings} bind:colors {players} {site} comments={comments.state} changed={() => saved()} sent={watchSite} {turnComments} help={showHelp} close={() => (settings = undefined)} />{/if}
     {#if fillings.length}{#key fillings[0]}<FillTodo filling={fillings[0]} done={filledIn} close={(f) => (fillings = fillings.filter((x) => x !== f))} />{/key}{/if}
     <div class="toast" role="status">{#if undo}<span>{undo.message}</span>{#if undo.files.length}<button onclick={undoFill}>Undo</button>{/if}<button aria-label="Dismiss" onclick={() => (undo = undefined)}>×</button>{:else if toast}<span>{toast}</span>{#if site?.state === 'failed'}<button onclick={async () => { await api.sendSite(); watchSite() }}>Send again</button>{/if}{/if}</div>
   </div>

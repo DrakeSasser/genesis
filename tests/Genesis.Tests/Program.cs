@@ -505,6 +505,20 @@ Check("Players never get beats, their notes or anyone's progress", w =>
     Has(System.Text.Json.JsonSerializer.Serialize(w.Book("dm").Item2), "comes ashore");
 });
 
+Check("The DM can tell what a group has from what is still waiting", w =>
+{
+    w.Fixture();
+    var p = w.Publisher(out var output);
+    p.Publish();
+    w.Store.SetAccess("person/rook", ["tuesday"], []);
+    BookItem Rook() => w.Book("dm").Item2.Chapters.SelectMany(c => c.Items).First(i => i.Id == "person/rook");
+    Equal(1, Rook().Waiting?.Count ?? 0);
+    Equal(true, Rook().KnownBy.Contains(Rook().Waiting![0]));
+    p.Publish();
+    Equal(true, Rook().Waiting is null && Rook().KnownBy.Count == 1);
+    foreach (var f in Directory.EnumerateFiles(output, "book.json", SearchOption.AllDirectories)) Lacks(File.ReadAllText(f), "\"waiting\"");
+});
+
 Check("Comments are matched to what each group can read", w =>
 {
     w.Fixture();

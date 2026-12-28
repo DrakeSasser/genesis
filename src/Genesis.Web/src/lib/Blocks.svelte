@@ -1,8 +1,9 @@
 <script lang="ts">
   import type { Block } from './api'
   import { render, renderInline, renderRunIn } from './markdown'
+  import { tip } from './tip'
 
-  let { blocks, runIn = '', reveal }: { blocks: Block[]; runIn?: string; /** For the DM: reveal one DM-only block. */ reveal?: (index: number) => void } = $props()
+  let { blocks, runIn = '', reveal, to = '' }: { blocks: Block[]; runIn?: string; /** For the DM: reveal one DM-only block. */ reveal?: (index: number) => void; /** The group it would go to. */ to?: string } = $props()
   const labels = { dm: 'DM only', hook: 'Possible plot' } as const
 </script>
 
@@ -14,7 +15,7 @@
   {:else if b.kind === 'dm' || b.kind === 'hook'}
     <aside class={b.kind}>
       <div class="lab"><b>{labels[b.kind]}</b>{#if b.knownBy?.length}<span>Known by {b.knownBy.join(', ')}</span>{/if}
-        {#if reveal && b.index != null}<button type="button" onclick={() => reveal(b.index!)}>Reveal</button>{/if}</div>
+        {#if reveal && b.index != null}<button type="button" onclick={() => reveal(b.index!)} {@attach tip(b.knownBy?.includes(to) ? `${to} already know this. Look at it, or take it back` : `Show this part to ${to || 'a group'}. You see the exact text first`)}>{b.knownBy?.includes(to) ? '✓ Known' : 'Reveal'}</button>{/if}</div>
       {@html render(b.text)}
     </aside>
   {:else if b.kind === 'read-aloud'}

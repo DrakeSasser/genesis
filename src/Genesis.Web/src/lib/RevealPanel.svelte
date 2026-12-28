@@ -3,14 +3,11 @@
   import { api, type Beat, type NamedId, type RevealItem, type RevealPreview, type SiteStatus } from './api'
   import Blocks from './Blocks.svelte'
 
-  let { title, items, beat, start, groups, site, done, close }: {
-    title: string; items: RevealItem[]; /** The story beat being reached. Its reveals can be left out one by one. */ beat?: Beat; /** The group to start with. */ start?: string
+  let { title, items, beat, group, groups, site, done, close }: {
+    title: string; items: RevealItem[]; /** The story beat being reached. Its reveals can be left out one by one. */ beat?: Beat; /** Who it goes to. */ group: string
     groups: NamedId[]; site?: SiteStatus; done: () => Promise<void>; close: () => void
   } = $props()
 
-  const KEY = 'genesis-group'
-  // svelte-ignore state_referenced_locally
-  let group = $state(read())
   // svelte-ignore state_referenced_locally
   let picked = $state(items.map(() => true))
   let extra = $state<{ article: string; name: string }[]>([])
@@ -26,13 +23,6 @@
   const same = (a: RevealItem, b: RevealItem) => a.article === b.article && (a.part ?? null) === (b.part ?? null)
   const allKnown = $derived(!!preview && preview.items.length > 0 && preview.items.every((i) => preview!.known.some((k) => same(i, k))))
 
-  function read() {
-    if (start && groups.some((g) => g.id === start)) return start
-    let last: string | null = null
-    try { last = localStorage.getItem(KEY) } catch { /* first group then */ }
-    return groups.find((g) => g.id === last)?.id ?? groups[0]?.id ?? ''
-  }
-
   async function look() {
     const mine = ++asked
     error = ''
@@ -43,12 +33,6 @@
     } catch (e) { if (mine === asked) { error = (e as Error).message; preview = undefined } }
   }
   onMount(look)
-
-  function pick(id: string) {
-    group = id; revealed = undefined; status = ''; extra = []
-    try { localStorage.setItem(KEY, id) } catch { /* fine without */ }
-    look()
-  }
 
   async function run(work: () => Promise<{ published: boolean }>, after: RevealItem[] | undefined) {
     if (busy) return
@@ -83,11 +67,9 @@
 <section class="editor reveal" aria-label={beat ? 'Reach a story beat' : 'Reveal'}>
   <header><h1>{beat ? 'Story beat' : 'Reveal'}</h1><button type="button" class="quiet" onclick={close}>Close</button></header>
   {#if !groups.length}
-    <p>There are no groups yet. Add one under Players.</p>
+    <p>There are no groups yet. Add one in Settings, under Groups.</p>
   {:else}
-    <div class="pick" role="group" aria-label="Which group">
-      {#each groups as g (g.id)}<button type="button" class="quiet" aria-pressed={g.id === group} disabled={busy} onclick={() => pick(g.id)}>{g.name}</button>{/each}
-    </div>
+    <p class="to-whom">To <b>{groupName}</b></p>
     {#if error}<div class="error" role="alert">{error}</div>{/if}
     <div class="scroll">
       {#if beat}<h2>{beat.name}</h2>{#if beat.note}<p class="note">{beat.note}</p>{/if}{:else}<p class="help">{title}</p>{/if}

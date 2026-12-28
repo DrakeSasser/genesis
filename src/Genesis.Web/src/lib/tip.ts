@@ -6,6 +6,8 @@ let box: HTMLElement | undefined
 let owner: HTMLElement | undefined
 let mouseY: number | undefined
 let timer = 0
+let key = '' // moving onto a button explains it, but having focus handed back to it, such as after closing a window, doesn't
+addEventListener('keydown', (e) => { key = e.key }, true)
 
 function hide(of?: Element) {
   if (of && of !== owner) return
@@ -21,10 +23,11 @@ function show(el: HTMLElement, text: string, y?: number) {
     box.setAttribute('aria-hidden', 'true') // every button already has a spoken name
     box.addEventListener('pointerenter', () => clearTimeout(timer))
     box.addEventListener('pointerleave', () => { if (mouseY !== undefined) hide() }) // not when it was opened by keyboard
-    document.body.append(box)
     addEventListener('keydown', (e) => { if (e.key === 'Escape') hide() })
     addEventListener('scroll', () => place(), { capture: true, passive: true }) // tabbing through a long list scrolls it
   }
+  const home = el.closest('dialog') ?? document.body // nothing outside an open dialog can be drawn over it
+  if (box.parentElement !== home) home.append(box)
   owner = el
   mouseY = y
   box.textContent = text
@@ -54,7 +57,7 @@ export const tip = (text: string): Attachment<HTMLElement> => (el) => {
   on('pointermove', (e) => { y = e.clientY })
   on('pointerleave', () => wait(120, () => hide(el)))
   on('pointerdown', () => hide())
-  on('focus', () => { if (el.matches(':focus-visible')) show(el, text) })
+  on('focus', () => { if (key === 'Tab' && el.matches(':focus-visible')) show(el, text) })
   on('blur', () => hide(el))
   return () => hide(el)
 }

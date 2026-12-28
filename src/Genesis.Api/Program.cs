@@ -117,6 +117,7 @@ api.MapPost("/comments/reply", async (CommentLink c, CommentAction a, Cancellati
 api.MapPost("/comments/resolve", async (CommentLink c, CommentAction a, CancellationToken stop) => { await c.Resolve(a.Thread, a.Resolved, stop); return new { done = true }; });
 api.MapPost("/comments/delete", async (CommentLink c, CommentAction a, CancellationToken stop) => { await c.Delete(a.Thread, a.Note, stop); return new { done = true }; });
 api.MapPost("/comments/on", async (LiveSite site, Confirm _, CancellationToken stop) => { await site.TurnOnComments(stop); return site.Status; });
+api.MapPost("/comments/off", (LiveSite site, Confirm _) => { site.TurnOffComments(); return site.Status; });
 
 api.MapPost("/groups", (WorldStore store, GroupName g) => new { id = store.AddGroup(g.Name) });
 api.MapPut("/groups/{id}", (WorldStore store, string id, GroupName g) => { store.RenameGroup(id, g.Name); return new { id }; });

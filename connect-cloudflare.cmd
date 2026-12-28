@@ -39,7 +39,7 @@ if errorlevel 1 (
 if not exist world mkdir world
 > world\site.json echo { "project": "%PROJECT%" }
 echo.
-echo Connected. In Genesis, open Players and click Publish.
+echo Connected. In Genesis, choose Play, then Publish.
 pause
 exit /b 0
 

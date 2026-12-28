@@ -37,6 +37,7 @@ There are no accounts or roles. The two are separate programs with separate data
 
 | Feature | How it works | Section |
 |---|---|---|
+| Build, Play and Settings | The DM's page has two modes with their own buttons, and a settings window | 6 |
 | Book | Every article in outline order, laid out like a printed module | 6 |
 | Editor | Side by side with the book. Refuses to overwrite a newer version of a file | 6 |
 | Outline | Plain text that sets the order, nesting and chapters | 4 |
@@ -50,7 +51,7 @@ There are no accounts or roles. The two are separate programs with separate data
 | Live updates | Uploads to Cloudflare Pages by itself. Open player pages update within about half a minute | 8 |
 | Recently learned | A player's last five reveals, and a notice when something new arrives | 5 |
 | Who can see it | Checkboxes for all players or single groups, when creating or editing an article | 5 |
-| QA: player view | The real player page for any group, as it is now or after publishing, at computer or phone size | 8 |
+| Player view | The real player page for any group, as it is now or after publishing, at computer or phone size | 8 |
 | Comments | On any text or article, by the DM and players, for everyone or only the DM | 8 |
 | Help | How to use it. Players get their half, and the DM gets both | 9 |
 | Display settings | Text size, font, line length, contents width and colors, per browser | 9 |
@@ -98,12 +99,16 @@ Text always moves in this order: **files, then the filter, then assembly, then t
 | `Player.svelte`, `player.ts` | The player's page. A separate build, with no editing or reveal code in it |
 | `BookView.svelte`, `Blocks.svelte`, `Cover.svelte`, `Contents.svelte`, `SearchBox.svelte`, `Recent.svelte` | Parts of the book, shared by both pages |
 | `Editor.svelte`, `TextBox.svelte` | Writing, with link suggestions |
-| `RevealPanel.svelte`, `PublishPanel.svelte` | Reveal, and the Players panel |
+| `NewArticle.svelte` | The window for starting an article |
+| `RevealPanel.svelte`, `PublishPanel.svelte` | Reveal, and the Publish window |
+| `SettingsWindow.svelte`, `GroupSettings.svelte`, `SiteSettings.svelte` | Settings: groups and their links, Cloudflare and comments |
+| `Window.svelte` | The frame every window uses |
 | `Access.svelte` | The checkboxes for who can see an article |
 | `BeatsPage.svelte`, `BeatEditor.svelte`, `PickArticle.svelte` | Story beats, and choosing an article by name |
 | `TodoPanel.svelte`, `FillTodo.svelte` | To-dos |
-| `QaPanel.svelte`, `PlayerView.svelte` | The QA panel, and the player page inside it |
-| `DisplaySettings.svelte`, `ColorPicker.svelte`, `PaneToggle.svelte`, `Icon.svelte` | Display settings and small controls |
+| `PlayerView.svelte` | The real player page, inside the DM's |
+| `DisplayOptions.svelte` | Display settings. In the DM's Settings window, and in the player page's Display button (`DisplaySettings.svelte`) |
+| `ColorPicker.svelte`, `PaneToggle.svelte`, `Icon.svelte` | Small controls |
 | `api.ts` | Every server call, and the shapes of the data |
 | `markdown.ts` | Turns article text into safe HTML, and runs search |
 | `theme.ts`, `text.ts`, `layout.svelte.ts`, `fonts.ts`, `app.css` | Colors, fonts and sizes, layout, styles |
@@ -194,7 +199,26 @@ Revealing never edits an article. It adds a line to `groups.json`, so the next g
 
 **What can't be caught:** a secret described without its name, and the name of an article that isn't marked `secret_name`. The preview of the exact text is the protection there.
 
-## 6. The book
+## 6. The DM's page
+
+The buttons are split by what the DM is doing. Search is always there.
+
+| Where | For | Holds |
+|---|---|---|
+| **Build** | Writing the world | Show articles, outline, story beats (planning them), to-dos, new article. Articles and intros show **Edit** |
+| **Play** | Running a session, and looking after groups | The group at the table, story beats (reaching them), comments, player view, publish. Articles and DM-only blocks show **Reveal** |
+| **Settings** | Rarely changed | Display, groups and their links, the player site, help |
+
+- **The group is chosen once,** at the top of Play. Reveals, story beats and the player view all use it.
+- In Play, anything that group already has is marked **✓ Known**. Something waiting for the next publish isn't, because they don't have it yet.
+- The number on **Publish** counts the articles, intros and outros that would change for any group. The number of new comments shows on **Play** while in Build.
+- Switching modes keeps the place in the book or the list of beats, and closes a panel that belongs to the other mode, asking first if it has unsaved changes.
+- In Build, the button for a beat opens it for editing. In Play, it reveals it.
+- **Windows** are for short jobs that need an answer: a new article, publishing, settings, filling in a to-do. **Side panels** are for work done while reading: editing, revealing, comments, to-dos. **Pages** need the whole screen: story beats and help.
+- Clicking outside a window closes it, except where something typed would be lost. Settings opens at the side with a light shade, so changes to the display can be seen.
+- The mode and group are remembered in that browser. Players have a simpler bar, and none of this.
+
+### The book
 
 The book is filtered first, then assembled. Assembly smooths the joins without changing any article:
 
@@ -225,6 +249,7 @@ The book is filtered first, then assembled. Assembly smooths the joins without c
 
 A beat is a moment when the party learns something. It has a name, and optionally an article it happens in, a note for the DM, and a list of what it reveals: articles and single DM-only blocks.
 
+- **The page is in both modes.** Build adds, edits, orders and deletes beats, and only mentions who has reached each one. Play shows one group, the one at the table, and can only mark a beat, reveal what's left, or undo a mark.
 - **Beats belong to the story and are shared. How far each group has got belongs to the group.** They are kept in different files, so a second group starts from the same beats with nothing reached.
 - Beats have an expected order, but can be reached in any order. **Here now** is the last one a group reached.
 - Reaching a beat shows its reveals with checkboxes, and then the usual preview of the exact text. If the reveal is refused, the beat isn't marked. If there is nothing new to reveal, it is simply marked.
@@ -239,13 +264,13 @@ A beat is a moment when the party learns something. It has a name, and optionall
 - The site is plain files in `publish/`: one folder per group, named by its random 20-character link, holding a page, `book.json` and the cover.
 - `connect-cloudflare.cmd` is run once to turn on live updates. After that, publishes and reveals upload by themselves, using a fixed version of Cloudflare's tool.
 - Uploads retry four times. A sign-in or missing-project problem is reported at once.
-- **QA > Enable player view** opens the real player page inside the app. It is the same page and data as the published site, built on request by the same code, and a check compares the two. It is loaded from `127.0.0.1` instead of `localhost`, so its display settings stay separate from the DM's.
+- **Play > Player view** opens the real player page inside the app. It is the same page and data as the published site, built on request by the same code, and a check compares the two. It is loaded from `127.0.0.1` instead of `localhost`, so its display settings stay separate from the DM's.
 - Player pages look for changes every 20 seconds while open, and on being returned to.
 - **A link is not a password.** Anyone it is forwarded to can read that group's version, and comment. A new link turns the old one off. The site asks search engines not to list it.
 
 ### Comments
 
-The DM turns them on once, under **Comments**. That makes a database in their Cloudflare account and uploads the comment service.
+The DM turns them on under **Settings > Player site**. The first time makes a database in their Cloudflare account. Turning them off uploads the site without the comment service and keeps the database, so nothing is lost.
 
 | Written by | Choice | Who gets it |
 |---|---|---|
@@ -300,6 +325,10 @@ Examples use the Curse of Strahd setting with our own text. The player half must
 | Uploads | Automatic after each reveal or publish | Asked for: no manual step at the table |
 | Choosing who sees an article | Waits for publish | Ticking a box while writing must not leak out with the next reveal |
 | Checking the player's side | The real page, not a lookalike | A preview built separately could be wrong. It replaced the group tabs |
+| Buttons split into Build, Play and Settings | One mode at a time, and the book's own buttons follow it | One bar with ten buttons mixed writing with running a session |
+| Story beats in both modes | Planned in Build, reached in Play | Writing a beat is building. At the table, only the next reveal matters |
+| Adding pins to maps | Only the DM, to start | Keeps players' pages read-only apart from comments |
+| Maps | Shown whole. No uncovering as a group explores | Much simpler. It can be added later |
 | Player names | Asked for on the page, not enforced | No accounts wanted. So nothing secret can depend on a name |
 | Where comments live | A small service and database on Cloudflare, apart from the pages | Players need somewhere to write. The book keeps working without it |
 | The DM's private comments | Never leave the DM's computer | They are often about secrets |
@@ -335,17 +364,41 @@ One check makes sure no name from the real world has slipped into the code, docs
 
 In build order. Points marked **Proposed** are not confirmed yet.
 
-### 13.1 Group profiles
+### 13.1 Maps
 
-Wanted eventually, not scheduled. There will be one group to start with, but nothing should assume that.
+- Upload a picture as a map. Zoom and drag it with a mouse, by touch, and with the keyboard.
+- **Pins** have a position, size, color, name and note. A pin can link to an article when it is made, or later.
+- Only the DM adds or moves pins, to start with.
+- Maps go in both modes: made in Build, used in Play.
+- **Each pin is DM only, or DM and players.** The server leaves DM-only pins out of a group's files, like everything else.
+- **Pins and notes belong to a group**, so two groups can use one map differently. **Proposed:** a pin can also be for all groups, such as a city everyone knows.
+- **Group markers** show where each group is now. Each group sees only its own.
+- A linked pin's note shows at the end of its article, under the map's name, with a link to the pin.
+- **Proposed:** a map is hidden until it is shown to a group, like an article. It is shown whole or not at all. Uncovering it as a group explores ("fog of war") may come later. Secrets drawn into the picture itself can't be hidden, so use a player copy of the map.
+- Needs pictures to reach players for the first time. They get new, meaningless file names, and are made smaller if they are very large.
+- Every pin is also in a list, for people who can't use the map itself.
+- Brings the first part of **group profiles**: a page for each group with where it is on the map and in the story, and notes that are true only for it. A group's notes sit on top of the shared text and never edit it.
 
-- Each group gets a page: where it is in the story (already kept, section 7), and notes that are true only for it ("killed the captain in session 9").
-- The aim is one living document, with a version for each group. A group's differences sit on top of the shared text and never edit it.
-- **To decide then:** whether a group's note can replace a passage in that group's book, or only be added beside it.
+### 13.2 References
 
-### 13.2 DM on a phone
+Two kinds, found and shown the same way:
 
-- Wanted, but not if it complicates the rest.
+| | Built-in rules | Uploaded documents |
+|---|---|---|
+| What | The free 2014 and 2024 rules (sections 14.1 to 14.3) | PDFs the DM adds, official or homemade |
+| Players can see | Yes | **No, by default** |
+
+- Link with `[[ref:Siren Song Lyre]]`. Clicking opens a card over the page with the entry, its book and page number, and a link to that page of the PDF.
+- Uploading reads the text and finds headings, which become entries. Finding them is a guess that depends on the layout, so the DM can correct an entry: its name, where it starts and where it ends.
+- Scanned pages with no text in them can't be read, only opened.
+- **Documents and the text taken from them stay on the DM's computer.** Most official books may not be shared. They live in a `references/` folder outside both repos, and never go to the player site. The app says so when one is added.
+- **Proposed:** players get the DM's own words about an item. A document the DM wrote or may share can be marked as shareable.
+- An article can say which entry it is, so the card shows on the article for the DM.
+- Needs a PDF reader in the DM's page: Mozilla's `pdf.js`. That is a new front-end package.
+
+### 13.3 DM on a phone
+
+- Wanted, but not if it complicates the rest. Play is most of what a phone needs, and it already fits one.
 - **Proposed:** a private connection from the phone to the app on the DM's computer, using an existing tool such as Tailscale. Secrets stay on that computer, and Genesis itself only needs a setting (`AllowedHosts`). The computer has to be on.
 - Not proposed: putting the DM's version online behind a login.
 
