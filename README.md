@@ -115,7 +115,16 @@ Maps and pins start hidden. Show them with **Reveal** in Play, or tick who can s
 - **Books made for printing** can take a few seconds to draw each page the first time. **Text** shows the words straight away.
 - **The text has to be selectable.** You can still open a scan, but you have to mark out its entries yourself.
 
-**Your books stay on this computer.** Players get plain words where a link is, and nothing else. The books are in `references/`, which is in neither repo, so back that folder up yourself if you've corrected a lot of entries.
+### What players see of your books
+
+- **A plain link, `[[ref:Name]]`,** shows the book's name and page after it.
+- **A link with your own words, `[[ref:Name|words]]`,** shows only those words, in case the source gives something away. Tick its box under the text to show the source too.
+- **What an article is,** under **In your books**, stays private until you tick its box.
+- **To let players open entries,** tick **Shareable** on the book. They only get entries you link to, in text they can see, and never the whole book. Do this for books you wrote or have permission to share. Buying one usually doesn't cover that.
+
+Publishing shows you any new sources first. Page numbers are the PDF's own, so they can differ from the printed ones.
+
+**The books stay on this computer.** The books are in `references/`, which is in neither repo, so back that folder up yourself if you've corrected a lot of entries.
 
 ## Comments
 

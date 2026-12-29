@@ -2,7 +2,7 @@
   import { about, refs } from './refs.svelte'
 
   /** Which entry in the DM's books an article is. */
-  let { value = $bindable(), name }: { value: string; /** The article's name, for a first guess. */ name: string } = $props()
+  let { value = $bindable(), show = $bindable(), name }: { value: string; /** Players can see the source. */ show: boolean; /** The article's name, for a first guess. */ name: string } = $props()
   let query = $state('')
   let at = $state(0)
   let open = $state(false)
@@ -23,8 +23,9 @@
 </script>
 
 <div class="wide pickref">
-  <span class="cap" id="{id}-l">In your books (only you see this)</span>
+  <span class="cap" id="{id}-l">In your books</span>
   {#if value}<p class="chosen"><b>{value}</b> <span class="help">{now ? about(now) : 'Not found on this computer'}</span> <button type="button" class="text" onclick={() => (value = '')}>Remove</button></p>
+    <label class="tick"><input type="checkbox" bind:checked={show} /><span>{now?.book.shareable ? 'Let players open it, at the end of the article' : 'Show players the book and page, at the end of the article'}</span></label>
   {:else}
     {#if guess}<p class="chosen">Is this <b>{guess.entry.name}</b>? <span class="help">{about(guess)}</span> <button type="button" class="text" onclick={() => choose(guess.entry.name)}>Yes, link it</button></p>{/if}
     <div class="picker">

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api, type Players, type SiteStatus } from './api'
+  import { drawShared } from './bookfile'
   import { tip } from './tip'
   import Window from './Window.svelte'
 
@@ -17,6 +18,7 @@
     if (busy) return
     busy = true; error = ''
     try {
+      await drawShared()
       await api.publish()
       await changed()
       sent()
@@ -44,6 +46,8 @@
         {#if g.added.length}<p><b>Will newly see:</b> {g.added.join(', ')}</p>{/if}
         {#if g.changed.length}<p><b>Edited since you published:</b> {g.changed.join(', ')}</p>{/if}
         {#if g.removed.length}<p><b>Will disappear:</b> {g.removed.join(', ')}</p>{/if}
+        {#if g.sources.length}<p><b>Will newly see these sources:</b> {g.sources.join('; ')}</p>{/if}
+        {#if g.opens.length}<p><b>Will be able to open, from your books:</b> {g.opens.join('; ')}</p>{/if}
         {#if g.gaps.length}<p><b>To-dos will be cut out of:</b> {g.gaps.join(', ')}. Check those sentences still read well.</p>{/if}
       {/if}
     </div>

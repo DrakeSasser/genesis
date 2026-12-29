@@ -185,13 +185,14 @@ public sealed partial class WorldStore
     }
 
     /// <summary>In a copy of the published world: brings one pin up to date, or adds a map it doesn't have yet. The rest of a map stays as published.</summary>
-    internal void BringMap(WorldMap live, MapPin? pin)
+    internal void BringMap(World world, WorldMap live, MapPin? pin)
     {
         var maps = ReadMaps().ToList();
         var at = maps.FindIndex(m => m.Id == live.Id);
         if (at < 0) maps.Add(live);
         else if (pin is not null) maps[at] = maps[at] with { Pins = [.. maps[at].Pins.Where(p => p.Id != pin.Id), pin] };
         WriteMaps(maps);
+        AddSources(world, (pin is null ? live.Pins : [pin]).SelectMany(p => Links.Shown(p.Note)));
     }
 
     private void ForgetEverywhere(IReadOnlyList<string> keys, string? map)

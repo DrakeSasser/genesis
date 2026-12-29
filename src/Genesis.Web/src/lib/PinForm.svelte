@@ -2,6 +2,7 @@
   import { onMount, untrack } from 'svelte'
   import Access from './Access.svelte'
   import { api, type BookPin, type NamedId, type PinSize } from './api'
+  import BookLinks from './BookLinks.svelte'
   import PickArticle from './PickArticle.svelte'
   import { refs } from './refs.svelte'
   import TextBox from './TextBox.svelte'
@@ -71,7 +72,7 @@
     <div><div class="cap" id="{id}-a">Linked article (optional)</div>
       {#if article}<p class="chosen"><b>{article.name}</b> <button type="button" class="text" onclick={() => { declined = article!.id; article = undefined }}>Remove link</button></p><p class="help">The note also shows at the end of that article.</p>
       {:else}<PickArticle {names} label="Linked article" pick={link} />{/if}</div>
-    <div><div class="cap" aria-hidden="true">Note</div><TextBox bind:value={note} names={names.map((n) => n.name)} refs={refs.names} label="Note" rows={4} /></div>
+    <div><div class="cap" aria-hidden="true">Note</div><TextBox bind:value={note} names={names.map((n) => n.name)} refs={refs.names} label="Note" rows={4} /><BookLinks bind:text={note} /></div>
     <fieldset class="looks"><legend>Size</legend>{#each [['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']] as const as [v, t] (v)}<label><input type="radio" bind:group={size} value={v} />{t}</label>{/each}</fieldset>
     <fieldset class="looks"><legend>Color</legend>
       {#each colors as [v, t] (v)}<label class="swatch"><input type="radio" bind:group={color} value={v} /><i style:background={v}></i>{t}</label>{/each}

@@ -3,10 +3,10 @@
   import { forget } from './bookfile'
   import RefBookForm from './RefBookForm.svelte'
   import RefEntryForm from './RefEntryForm.svelte'
-  import { about, pageOf, refs, type RefAt } from './refs.svelte'
+  import { about, refs, type RefAt } from './refs.svelte'
   import { tip } from './tip'
 
-  let { mode, open }: { /** Books are added and changed in Build. */ mode: Mode; open: (at: RefAt) => void } = $props()
+  let { mode, changed, sent, open }: { /** Books are added and changed in Build. */ mode: Mode; /** What players can see may be different now. */ changed: () => Promise<void>; /** The site is on its way. */ sent: () => void; open: (at: RefAt) => void } = $props()
 
   let query = $state('')
   let inText = $state.raw<RefHit[]>([])
@@ -32,19 +32,25 @@
   }
   async function run(work: () => Promise<unknown>) { error = ''; try { await work() } catch (e) { error = (e as Error).message } await refs.refresh() }
   function rename(b: RefBook) { const n = prompt('Name of the book', b.name)?.trim(); if (n && n !== b.name) run(() => api.renameReference(b.id, n)) }
-  function remove(b: RefBook) { if (confirm(`Remove ${b.name} from Genesis? Links to it will stop opening. Your original file isn't touched.`)) { forget(b.id); run(() => api.deleteReference(b.id)) } }
+  function remove(b: RefBook) { if (confirm(`Remove ${b.name} from Genesis? Links to it will stop opening${b.shareable ? ', for players as well' : ''}. Your original file isn't touched.`)) { forget(b.id); run(async () => { const r = await api.deleteReference(b.id); after(r.published) }) } }
+  function after(published: boolean) { changed(); if (published) sent() }
+  function share(b: RefBook, box: HTMLInputElement) {
+    const on = box.checked
+    if (!confirm(on ? `Let players open entries from ${b.name}?\n\nThey only get entries you link to, in text they can see. They never get the rest of the book.\n\nPlease check you're allowed to share it. Buying a book usually doesn't cover that.` : `Stop sharing ${b.name}? Players can't open its entries from now on. They still see its name and page.`)) { box.checked = !on; return }
+    run(async () => { const r = await api.shareReference(b.id, on); after(r.published) })
+  }
 </script>
 
 {#snippet listed(b: RefBook, k: (typeof kinds)[number], list: RefBook['entries'])}
   {#if list.length}<details><summary>{plural[k]} ({list.length})</summary>
-    <ul class="ref-list">{#each k === 'section' ? list : list.toSorted((x, y) => x.name.localeCompare(y.name)) as e (e.id)}<li><button type="button" class="text" onclick={() => open({ book: b, entry: e })}>{e.name}</button> <span class="help">{pageOf(b, e.page)}</span></li>{/each}</ul></details>{/if}
+    <ul class="ref-list">{#each k === 'section' ? list : list.toSorted((x, y) => x.name.localeCompare(y.name)) as e (e.id)}<li><button type="button" class="text" onclick={() => open({ book: b, entry: e })}>{e.name}</button> <span class="help">p. {e.page + 1}</span></li>{/each}</ul></details>{/if}
 {/snippet}
 
 <header class="intro-row">
   <h1>References</h1>
   {#if mode === 'build'}<button type="button" class="save" onclick={() => (adding = true)} {@attach tip('Add a PDF, so you can look things up in it')}>Add a book</button>{/if}
 </header>
-<p class="help">Your own books, to look things up in and link to. Only you can see them, and they never leave this computer.</p>
+<p class="help">Your own books, to look things up in and link to. Players see a book's name and page where you link to it. They can only open a linked entry if you make its book shareable.</p>
 {#if error}<div class="error" role="alert">{error}</div>{/if}
 
 {#if refs.books.length}
@@ -66,6 +72,8 @@
           <button type="button" class="quiet" onclick={() => (entering = b)} {@attach tip('Mark out something Genesis missed')}>Add an entry</button>
           <button type="button" class="quiet" aria-label="Rename {b.name}" onclick={() => rename(b)}>Rename</button>
           <button type="button" class="quiet" aria-label="Remove {b.name}" onclick={() => remove(b)}>Remove</button></div>{/if}</div>
+      {#if mode === 'build'}<label class="tick" {@attach tip('Only entries you link to, in text they can see. Never the whole book')}><input type="checkbox" checked={b.shareable} onchange={(e) => share(b, e.currentTarget)} /><span>Shareable: players can open entries you link to</span></label>
+      {:else if b.shareable}<p class="help">Shareable. Players can open entries you've linked to.</p>{/if}
       {#each kinds as k (k)}
         {@render listed(b, k, b.entries.filter((e) => e.kind === k))}
       {/each}

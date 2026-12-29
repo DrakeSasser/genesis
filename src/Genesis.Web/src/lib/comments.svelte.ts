@@ -65,7 +65,7 @@ export class Comments {
 }
 
 // Buttons and labels inside an article aren't part of its text.
-const SKIP = '.acts, .lab, .beats-here, .seam, .edit, .slot, .on-map'
+const SKIP = '.acts, .lab, .beats-here, .seam, .edit, .slot, .on-map, .src'
 
 interface Spelled { letters: string; at: { node: Text; offset: number }[] }
 /** An article's letters, and where on the page each one is. */

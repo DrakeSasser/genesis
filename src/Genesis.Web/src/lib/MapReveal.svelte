@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { api, type BookMap, type BookPin, type MapPreview, type NamedId } from './api'
+  import { drawShared } from './bookfile'
   import Blocks from './Blocks.svelte'
   import Window from './Window.svelte'
 
@@ -9,7 +10,7 @@
   let error = $state('')
   let busy = $state(false)
 
-  onMount(async () => { try { preview = await api.mapPreview(group.id, map.id, pin?.id) } catch (e) { error = (e as Error).message } })
+  onMount(async () => { try { await drawShared(); preview = await api.mapPreview(group.id, map.id, pin?.id) } catch (e) { error = (e as Error).message } })
   async function reveal() {
     if (busy) return
     busy = true; error = ''

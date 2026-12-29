@@ -3,14 +3,14 @@ import type { CommentsState, Thread } from './comments.svelte'
 
 export interface NamedId { id: string; name: string }
 export interface Fact { label: string; value: string }
-export interface Block { kind: 'text' | 'dm' | 'hook' | 'read-aloud' | 'stats'; text: string; rows?: Fact[] | null; index?: number | null; knownBy?: string[] | null }
+export interface Block { kind: 'text' | 'dm' | 'hook' | 'read-aloud' | 'stats' | 'source'; text: string; rows?: Fact[] | null; index?: number | null; knownBy?: string[] | null }
 export interface RevealItem { article: string; part?: string | null; index?: number | null }
 export interface RecentItem { anchor: string; name: string; when: string; blocks: Block[] }
 export interface Item {
   id: string | null; anchor: string; name: string; depth: number; isGroup: boolean; runIn: boolean; lead: boolean; words: number
   knownBy: string[]; facts: Fact[]; blocks: Block[]; /** Story beats that happen here. */ beats?: NamedId[] | null
   /** Groups in `knownBy` that only get it at the next publish. */ waiting?: string[] | null
-  /** The entry in the DM's books that this is. */ reference?: string | null
+  /** The entry in the DM's books that this is. */ reference?: string | null; /** Players can see which book that is. */ showReference?: boolean | null
 }
 export interface Chapter { slug: string; number: number; title: string; intro: Block[]; outro: Block[]; items: Item[] }
 export interface MapPicture { file: string; /** What players get. */ copy: string; /** One frame of a moving map. */ still: string | null; width: number; height: number }
@@ -28,21 +28,24 @@ export interface BookMap {
 }
 /** An entry in one of the DM's books, without its text. Pages count from 0, as the file does. */
 export interface RefName { id: string; name: string; kind: RefKind; page: number; start: string; aliases?: string[] | null }
-/** `offset` is how far the printed page numbers are behind the file's. */
-export interface RefBook { id: string; name: string; pages: number; offset: number; entries: RefName[] }
+/** `shareable`: players may open the entries that text they can see links to. */
+export interface RefBook { id: string; name: string; pages: number; shareable: boolean; entries: RefName[] }
+/** An entry from a shareable book, as players get it. `page` counts from 1. */
+export interface SharedEntry { key: string; name: string; kind: RefKind; book: string; page: number; text: string; files: string[]; /** Part of the page's width it takes up. */ wide: number }
 export interface RefEntry { id: string; name: string; kind: RefKind; areas: Area[]; text: string }
 export interface RefHit { book: string; entry: string; name: string; kind: RefKind; page: number; before: string; match: string; after: string }
 export interface MapPreview { name: string; newMap: boolean; pins: BookPin[]; names: string[]; others: string[]; blocked: string[] }
 export interface Book {
   maps: BookMap[]
   title: string; cover: string | null; reader: string; readers: NamedId[]; chapters: Chapter[]
-  unplaced: NamedId[]; problems: string[]; recent: RecentItem[]
+  unplaced: NamedId[]; problems: string[]; recent: RecentItem[]; /** For players: what they can open. */ shared?: SharedEntry[] | null
 }
-export interface Article { id: string; name: string; type: string; knownToAll: boolean; groups: string[]; body: string; version: string; reference?: string | null }
+export interface Article { id: string; name: string; type: string; knownToAll: boolean; groups: string[]; body: string; version: string; reference?: string | null; showReference: boolean }
 export interface ChapterText { title: string; intro: string; outro: string; knownToAll: boolean; version: string }
 export interface GroupPreview {
   id: string; name: string; link: string; articles: number; published: boolean
   added: string[]; changed: string[]; removed: string[]; gaps: string[]; blocked: string[]
+  /** Book pages they would newly be pointed to, and entries they could newly open. */ sources: string[]; opens: string[]
 }
 /** Every group, and what publishing now would change for each. */
 export interface Players { folder: string; groups: GroupPreview[]; published: boolean }
@@ -162,9 +165,12 @@ export const api = {
   reference: (book: string, entry: string) => call<RefEntry>('GET', `references/${book}/entries/${entry}`),
   searchReferences: (q: string) => call<RefHit[]>('GET', 'references/search?q=' + encodeURIComponent(q)),
   referenceFile: async (data: Blob) => (await send('references/file', 'application/x-genesis-reference', data)).id as string,
-  saveReference: (id: string, b: { name: string; pages: number; offset: number; entries: Omit<RefEntry, 'id'>[] }) => call<{ id: string }>('PUT', 'references/' + id, { ...b, entries: b.entries.map(({ name, kind, areas, text }) => ({ id: '', name, kind, areas, text })) }),
+  saveReference: (id: string, b: { name: string; pages: number; entries: Omit<RefEntry, 'id'>[] }) => call<{ id: string }>('PUT', 'references/' + id, { ...b, entries: b.entries.map(({ name, kind, areas, text }) => ({ id: '', name, kind, areas, text })) }),
   renameReference: (id: string, name: string) => call<{ id: string }>('PUT', `references/${id}/name`, { name }),
-  deleteReference: (id: string) => call<{ id: string }>('DELETE', 'references/' + id),
+  shareReference: (id: string, yes: boolean) => call<{ published: boolean }>('PUT', `references/${id}/shareable`, { yes }),
+  undrawn: () => call<{ key: string; book: string; areas: Area[] }[]>('GET', 'references/undrawn'),
+  keepPicture: (key: string, n: number, picture: Blob) => send(`references/pictures/${key}/${n}`, 'application/x-genesis-picture', picture),
+  deleteReference: (id: string) => call<{ published: boolean }>('DELETE', 'references/' + id),
   saveRefEntry: (book: string, id: string | undefined, e: Omit<RefEntry, 'id'>) => call<{ id: string }>(id ? 'PUT' : 'POST', `references/${book}/entries${id ? '/' + id : ''}`, { id: id ?? '', ...e }),
   deleteRefEntry: (book: string, id: string) => call<{ id: string }>('DELETE', `references/${book}/entries/${id}`),
   saveMap: (id: string | undefined, m: { name: string; picture: MapPicture; knownToAll: boolean; show: string[]; hide: string[] }) => call<{ id: string }>(id ? 'PUT' : 'POST', 'maps' + (id ? '/' + id : ''), m),

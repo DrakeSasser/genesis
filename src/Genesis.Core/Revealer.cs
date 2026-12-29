@@ -111,9 +111,9 @@ public sealed partial class Revealer(WorldStore store, Publisher publisher)
             return (new(pin.Name, false, [], [], [], [$"{group.Name} can't see this map yet. Show them the map first."]), null);
 
         var draft = store.HasSnapshot ? store.DraftSnapshot([]) : null;
-        if (draft is not null) new WorldStore(draft).BringMap(map, pin);
+        if (draft is not null) store.Copy(draft).BringMap(live, map, pin);
         var later = group with { Articles = group.Articles.Append(pin?.Key ?? map.Key).ToHashSet() };
-        var after = (draft is null ? live : new WorldStore(draft).Load()).With([.. live.Groups.Select(g => g.Id == groupId ? later : g)]);
+        var after = (draft is null ? live : store.Copy(draft).Load()).With([.. live.Groups.Select(g => g.Id == groupId ? later : g)]);
 
         BookMap? Theirs(World w, Reader r) => BookBuilder.Build(w, r).Maps.FirstOrDefault(m => m.Id == mapId);
         static string Text(BookPin p) => $"{p.Name}|{p.X}|{p.Y}|{p.Size}|{p.Color}|{string.Join('|', p.Note.Select(b => b.Text))}";
@@ -145,7 +145,7 @@ public sealed partial class Revealer(WorldStore store, Publisher publisher)
             Articles = group.Articles.Concat(ids).ToHashSet(),
             Parts = group.Parts.Concat(items.Where(i => i.Part is not null).Select(i => $"{i.Article}#{i.Part}")).ToHashSet(),
         };
-        var after = (draft is null ? live : new WorldStore(draft).Load()).With([.. live.Groups.Select(g => g.Id == groupId ? later : g)]);
+        var after = (draft is null ? live : store.Copy(draft).Load()).With([.. live.Groups.Select(g => g.Id == groupId ? later : g)]);
 
         var book = BookBuilder.Build(after, later);
         var shown = Changes(BookBuilder.Build(before, group), book);

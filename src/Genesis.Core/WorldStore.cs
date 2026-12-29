@@ -13,7 +13,9 @@ public sealed class InvalidEditException(string message) : Exception(message);
 /// Reads and writes the world folder. The files are the only copy, so they are read fresh for every
 /// request: an edit made in another editor, or by git, shows up on the next load.
 /// </summary>
-public sealed partial class WorldStore(string root)
+/// <param name="sources">What the DM's books can say about where things come from.</param>
+/// <param name="published">True for a published copy, which keeps the sources it was published with.</param>
+public sealed partial class WorldStore(string root, ISources? sources = null, bool published = false)
 {
     public static readonly string[] Types =
         ["place", "person", "faction", "species", "term", "plot", "scene", "event", "deity", "item", "monster", "homebrew", "session", "overview"];
@@ -46,6 +48,8 @@ public sealed partial class WorldStore(string root)
                     { Key = g.Key ?? g.Id, Learned = g.Learned ?? [], Reached = g.Reached ?? [], Markers = g.Markers ?? [], Pending = (g.Pending ?? []).Except(g.Articles).ToHashSet() })], images, ReadTitle());
             world.Beats = ReadBeats(world);
             world.Maps = ReadMaps();
+            if (sources is not null) world.Shared = sources.Shared;
+            world.Sources = published ? ReadSources() : sources?.Find(world.SourceNames()) ?? world.Sources;
             return world;
         }
     }
@@ -72,7 +76,7 @@ public sealed partial class WorldStore(string root)
     }
 
     /// <param name="reference">Null leaves it as it is. Empty removes it.</param>
-    public Article SaveArticle(string id, string name, string type, bool knownToAll, string body, string version, string? reference = null)
+    public Article SaveArticle(string id, string name, string type, bool knownToAll, string body, string version, string? reference = null, bool? showReference = null)
     {
         lock (_lock)
         {
@@ -84,6 +88,7 @@ public sealed partial class WorldStore(string root)
             var old = article.Name;
             (article.Type, article.KnownToAll, article.Body) = (type, knownToAll, Blocks.AddMissingIds(body));
             if (reference is not null) article.Reference = reference;
+            if (showReference is { } shown) article.ShowReference = shown;
             if (name != old)
             {
                 article.Name = name;

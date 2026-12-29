@@ -20,7 +20,8 @@ The Count has come to the window every night, and she has started to answer him.
   const marks = [
     ['[[Madam Eva]]', 'A link. If a group has not learned about her, they see plain text'],
     ['[[Madam Eva|the fortune-teller]]', 'The same link, with different words showing'],
-    ['[[ref:Tarokka Deck]]', 'A link to something in your own books. Players see plain text'],
+    ['[[ref:Tarokka Deck]]', 'A link to something in your own books. Players see the name and which book it is in'],
+    ['[[ref:Tarokka Deck|the cards]]', 'The same, with your own words. Players only see the words'],
     [':::dm … :::', 'A DM-only part. Can be revealed on its own later. Put one secret in each'],
     ['{dm: … }', 'A DM-only note inside a sentence. Players never get it'],
     [':::hook … :::', 'Something that might happen. Players never get it'],
@@ -122,7 +123,14 @@ The Count has come to the window every night, and she has started to answer him.
     <li><b>If a page is slow to appear,</b> choose <b>Text</b> to read the words straight away. Books made for printing can take a few seconds the first time.</li>
     <li><b>To have a book read again,</b> add the same PDF again. That replaces its entries, so you'd lose any you've fixed.</li>
   </ul>
-  <p><b>Your books never leave this computer.</b> Players see plain words where your link is. If they need the details, write them in the article in your own words.</p>
+  <p><b>What players see:</b></p>
+  <ul>
+    <li><b>A plain link</b> shows them the book's name and the page, so anyone who owns it can look it up.</li>
+    <li><b>A link with your own words</b> shows only those words. If you write “a voice from the mists” and link it to Strahd, the page would give him away. To show the source as well, tick its box under the text.</li>
+    <li><b>What an article is</b> stays private until you tick its box under <b>In your books</b>.</li>
+    <li><b>To let them open an entry,</b> tick <b>Shareable</b> on the book in <b>References</b>. Only use it for books you wrote or are allowed to share. They get the entries you link to, never the whole book.</li>
+  </ul>
+  <p>Page numbers are the PDF's own, so they can differ from the printed ones.</p>
 </section>
 
 <section id="help-talk">

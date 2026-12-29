@@ -7,15 +7,16 @@ using System.Text.RegularExpressions;
 namespace Genesis.Core;
 
 /// <summary>What publishing would change for one group. Gaps are articles with a to-do
-/// cut out of text players can see. Blocked lists reasons it can't go out yet.</summary>
+/// cut out of text players can see. Blocked lists reasons it can't go out yet. Sources are book pages they'd newly be
+/// pointed to, and Opens are entries they'd newly be able to open.</summary>
 public sealed record GroupPreview(string Id, string Name, string Link, int Articles, bool Published,
-    IReadOnlyList<string> Added, IReadOnlyList<string> Changed, IReadOnlyList<string> Removed, IReadOnlyList<string> Gaps, IReadOnlyList<string> Blocked);
+    IReadOnlyList<string> Added, IReadOnlyList<string> Changed, IReadOnlyList<string> Removed, IReadOnlyList<string> Gaps, IReadOnlyList<string> Blocked, IReadOnlyList<string> Sources, IReadOnlyList<string> Opens);
 
 /// <summary>
 /// Writes the player site: plain files, one folder per group, holding only what that group may read.
 /// The whole folder goes to a web host. Nothing on the site can reach the world folder.
 /// </summary>
-public sealed partial class Publisher(WorldStore store, string playerApp, string output)
+public sealed partial class Publisher(WorldStore store, string playerApp, string output, ISources? sources = null)
 {
     private const string Marker = ".genesis-site";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
@@ -66,6 +67,9 @@ public sealed partial class Publisher(WorldStore store, string playerApp, string
     public static IEnumerable<string> MapFiles(Book book) => book.Maps.SelectMany(m => new[] { m.File, m.Still }).OfType<string>().Distinct();
 
     public string MapsDir => store.MapsDir;
+
+    /// <summary>Where a picture of an entry in this book is. Null if it isn't one of them.</summary>
+    public string? SharedPicture(Book book, string file) => book.Shared?.Any(s => s.Files.Contains(file)) == true ? sources?.Picture(file) : null;
 
     public static string ToJson(Book book) => JsonSerializer.Serialize(book, Json);
 
@@ -147,6 +151,7 @@ public sealed partial class Publisher(WorldStore store, string playerApp, string
             Write(Path.Combine(group.Link, "book.json"), ToJson(book));
             if (book.Cover is not null) Copy(Path.Combine(source.ImagesDir, book.Cover), Path.Combine(group.Link, book.Cover));
             foreach (var f in MapFiles(book)) Copy(Path.Combine(store.MapsDir, f), Path.Combine(group.Link, f)); // never changed in place, so there's one copy for the live and published worlds
+            foreach (var f in (book.Shared ?? []).SelectMany(s => s.Files)) if (SharedPicture(book, f) is { } from) Copy(from, Path.Combine(group.Link, f));
         }
     }
 
@@ -196,14 +201,38 @@ public sealed partial class Publisher(WorldStore store, string playerApp, string
 
     private GroupPreview Compare(World world, Reader group, Book book)
     {
-        var path = Path.Combine(output, group.Link, "book.json");
-        var before = File.Exists(path) ? JsonSerializer.Deserialize<Book>(File.ReadAllText(path), Json) : null;
+        var before = Before(Path.Combine(output, group.Link, "book.json"));
         var (old, now) = (Texts(before), Texts(book));
         return new(group.Id, group.Name, group.Link, book.Chapters.Sum(c => c.Items.Count(i => !i.IsGroup)), before is not null,
             [.. now.Keys.Where(k => !old.ContainsKey(k))], [.. now.Keys.Where(k => old.TryGetValue(k, out var t) && t != now[k])],
             [.. old.Keys.Where(k => !now.ContainsKey(k))],
-            [.. world.Articles.Where(a => group.Knows(a) && ReadingFilter.HasGap(group, a)).Select(a => a.Name)], book.Problems);
+            [.. world.Articles.Where(a => group.Knows(a) && ReadingFilter.HasGap(group, a)).Select(a => a.Name)], book.Problems,
+            [.. Cited(book).Except(Cited(before))], [.. Opened(book).Except(Opened(before))]);
     }
+
+    /// <summary>
+    /// What a group has now. It may have been written by an older Genesis, so anything added since is missing from it.
+    /// If it can't be read at all, everything counts as new. It is only for comparing, so it must never stop the app.
+    /// </summary>
+    private static Book? Before(string path)
+    {
+        if (!File.Exists(path)) return null;
+        try
+        {
+            var book = JsonSerializer.Deserialize<Book>(File.ReadAllText(path), Json);
+            return book is null ? null : book with
+            {
+                Maps = [.. (book.Maps ?? []).Select(m => m with { Pins = [.. (m.Pins ?? []).Select(p => p with { Note = p.Note ?? [] })], Markers = m.Markers ?? [] })],
+                Recent = book.Recent ?? [],
+                Chapters = [.. (book.Chapters ?? []).Select(c => c with { Intro = c.Intro ?? [], Outro = c.Outro ?? [], Items = [.. (c.Items ?? []).Select(i => i with { Facts = i.Facts ?? [], Blocks = i.Blocks ?? [] })] })],
+            };
+        }
+        catch (JsonException) { return null; }
+    }
+
+    private static IEnumerable<string> Cited(Book? book) =>
+        book is null ? [] : BookBuilder.PlayerTexts(book.Chapters, book.Maps, []).SelectMany(Links.Marks).Select(m => $"{m.Book}, PDF p. {m.Page}").Distinct();
+    private static IEnumerable<string> Opened(Book? book) => (book?.Shared ?? []).Select(s => $"{s.Name} ({s.Book})").Distinct();
 
     private static Dictionary<string, string> Texts(Book? book)
     {

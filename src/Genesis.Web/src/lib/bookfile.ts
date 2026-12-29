@@ -1,5 +1,6 @@
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist'
-import { findEntries, pageOffset, textIn, type Area, type FoundEntry, type PageText } from './findentries'
+import { api } from './api'
+import { findEntries, textIn, type Area, type FoundEntry, type PageText } from './findentries'
 
 // Reads PDFs with Mozilla's pdf.js. It is only fetched the first time a book is opened, and everything stays on this computer.
 
@@ -18,12 +19,12 @@ async function pageText(page: PDFPageProxy): Promise<PageText> {
     scraps: items.flatMap((i) => {
       if (!('str' in i)) return []
       const [x, y] = view.convertToViewportPoint(i.transform[4], i.transform[5]) as number[]
-      return [{ text: i.str, x, y, width: i.width, size: Math.hypot(i.transform[2], i.transform[3]), end: i.hasEOL }]
+      return [{ text: i.str, x, y, width: i.width, size: Math.hypot(i.transform[2], i.transform[3]), end: i.hasEOL, font: i.fontName }]
     }),
   }
 }
 
-export interface ReadBook { title: string; pages: number; offset: number; entries: FoundEntry[]; /** No words in it, only pictures of pages. */ scanned: boolean }
+export interface ReadBook { title: string; pages: number; entries: FoundEntry[]; /** No words in it, only pictures of pages. */ scanned: boolean }
 
 export async function readBook(file: File, at: (page: number, of: number) => void): Promise<ReadBook> {
   const pdf = await reader()
@@ -46,7 +47,7 @@ export async function readBook(file: File, at: (page: number, of: number) => voi
     const named = info?.Title?.trim()
     return {
       title: named && !/untitled|\.(indd|docx?|pdf)$|^microsoft word/i.test(named) ? named : file.name.replace(/\.pdf$/i, '').replace(/[_]+/g, ' ').trim(),
-      pages: pages.length, offset: pageOffset(pages), entries: findEntries(pages, await bookmarks(doc)), scanned: words < pages.length * 60,
+      pages: pages.length, entries: findEntries(pages, await bookmarks(doc)), scanned: words < pages.length * 60,
     }
   } finally { await task.destroy() }
 }
@@ -87,6 +88,36 @@ export async function sizeOf(id: string, area: Area) {
   return { width: view.width * area.w, height: view.height * area.h }
 }
 
+/** Draws part of a page on a new canvas this many dots wide. */
+function paint(page: PDFPageProxy, area: Area, dots: number) {
+  const one = page.getViewport({ scale: 1 })
+  const scale = dots / (one.width * area.w)
+  const paper = document.createElement('canvas')
+  paper.width = Math.round(one.width * area.w * scale)
+  paper.height = Math.round(one.height * area.h * scale)
+  return { paper, task: page.render({ canvas: paper, viewport: page.getViewport({ scale, offsetX: -area.x * one.width * scale, offsetY: -area.y * one.height * scale }) }) }
+}
+
+/** Part of a page as a picture, for players. Sharp enough to zoom in on a phone. */
+async function picture(id: string, area: Area) {
+  const page = await (await book(id)).getPage(area.page + 1)
+  const { paper, task } = paint(page, area, Math.min(1600, page.getViewport({ scale: 1 }).width * area.w * 3))
+  await task.promise
+  return new Promise<Blob>((done, failed) => paper.toBlob((b) => (b?.type === 'image/webp' ? done(b) : failed(new Error("This browser can't make the pictures. Use Chrome or Edge."))), 'image/webp', 0.85))
+}
+
+let drawing: Promise<number> | undefined
+/** Makes the pictures of linked entries that players may open. One that fails is left out, and players see its source instead. */
+export function drawShared() {
+  return (drawing ??= (async () => {
+    let made = 0
+    for (const e of await api.undrawn()) {
+      try { for (const [n, a] of e.areas.entries()) await api.keepPicture(e.key, n, await picture(e.book, a)); made++ } catch (x) { console.warn('Not drawn for players:', x) }
+    }
+    return made
+  })().catch(() => 0).finally(() => (drawing = undefined)))
+}
+
 /** Draws part of a page. Returns a way to stop. */
 export function draw(canvas: HTMLCanvasElement, id: string, area: Area, width: number, failed: (e: Error) => void, done: () => void) {
   let stop = () => {}
@@ -94,13 +125,7 @@ export function draw(canvas: HTMLCanvasElement, id: string, area: Area, width: n
   ;(async () => {
     const page = await (await book(id)).getPage(area.page + 1)
     if (!on) return
-    const one = page.getViewport({ scale: 1 })
-    const scale = (width * Math.min(3, devicePixelRatio || 1)) / (one.width * area.w)
-    const viewport = page.getViewport({ scale, offsetX: -area.x * one.width * scale, offsetY: -area.y * one.height * scale })
-    const paper = document.createElement('canvas') // drawn out of sight, so a redraw doesn't flash
-    paper.width = Math.round(one.width * area.w * scale)
-    paper.height = Math.round(one.height * area.h * scale)
-    const task = page.render({ canvas: paper, viewport })
+    const { paper, task } = paint(page, area, width * Math.min(3, devicePixelRatio || 1)) // drawn out of sight, so a redraw doesn't flash
     stop = () => task.cancel()
     await task.promise
     if (!on) return

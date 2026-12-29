@@ -20,6 +20,8 @@
     </aside>
   {:else if b.kind === 'read-aloud'}
     <blockquote>{@html render(b.text)}</blockquote>
+  {:else if b.kind === 'source'}
+    <p class="src from">{@html renderInline(b.text)}</p>
   {:else}
     {@html i === 0 && runIn ? renderRunIn(b.text, runIn) : render(b.text)}
   {/if}

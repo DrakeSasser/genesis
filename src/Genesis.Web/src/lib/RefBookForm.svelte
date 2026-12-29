@@ -32,7 +32,7 @@
       const id = await api.referenceFile(file)
       const had = refs.books.find((b) => b.id === id)
       if (had && !confirm(`${had.name} is already here. Replace its entries with these? Anything you corrected in it will be lost.`)) { doing = ''; return }
-      await api.saveReference(id, { name, pages: read.pages, offset: read.offset, entries: read.entries })
+      await api.saveReference(id, { name, pages: read.pages, entries: read.entries })
       await saved()
     } catch (x) { error = (x as Error).message; doing = '' }
   }
@@ -53,7 +53,7 @@
       {:else}<p class="note">Found <b>{read.entries.length.toLocaleString()} entries</b> in {read.pages} pages: {counts.map(([k, n]) => `${n.toLocaleString()} ${kindName[k].toLowerCase()}${n === 1 ? '' : 's'}`).join(', ')}. Some will be a little off. You can fix any of them later.</p>{/if}
       <div class="fields"><label class="wide">Name<input bind:value={name} maxlength="160" autocomplete="off" required /></label></div>
     {/if}
-    <p class="help">Books stay on this computer. They're never sent to players, and they're kept out of source control.</p>
+    <p class="help">The book stays on this computer, and out of source control. Players only see its name and a page number, where you link to it.</p>
   </form>
   {#snippet footer()}<button class="save" form="{id}-f" disabled={!!doing || !read}>{doing.startsWith('Copying') ? doing : 'Add book'}</button>{/snippet}
 </Window>

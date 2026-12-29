@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
-  import type { Book } from './lib/api'
+  import type { Book, SharedEntry } from './lib/api'
   import BookView from './lib/BookView.svelte'
   import CommentLayer from './lib/CommentLayer.svelte'
   import CommentsPanel from './lib/CommentsPanel.svelte'
@@ -15,6 +15,7 @@
   import PaneToggle from './lib/PaneToggle.svelte'
   import { hold, measureBar } from './lib/place'
   import Recent from './lib/Recent.svelte'
+  import SharedCard from './lib/SharedCard.svelte'
   import SearchBox from './lib/SearchBox.svelte'
   import { load } from './lib/theme'
 
@@ -32,6 +33,7 @@
   let page = $state<'book' | 'maps' | 'help'>('book')
   let mapAt = $state.raw<MapPlace>({})
   let bookAt = 0
+  let opened = $state.raw<SharedEntry>()
   const maps = $derived(book?.maps ?? [])
   const pinsOn = $derived(pinsByArticle(maps))
   async function show(next: typeof page) {
@@ -49,6 +51,8 @@
   }
   /** A link into the book, followed from the help page, its search box or the message about something new. */
   async function followed(e: MouseEvent) {
+    const key = (e.target as Element).closest?.<HTMLElement>('[data-shared]')?.dataset.shared
+    if (key) { opened = book?.shared?.find((s) => s.key === key); return }
     const link = (e.target as Element).closest?.('a[href^="#"]')?.getAttribute('href')
     const place = mapLink(link, maps)
     if (place) { e.preventDefault(); showMap(place); return }
@@ -135,6 +139,7 @@
       {#if comments.name === null}<NamePrompt {comments} />{/if}
     {/if}
   </div>
+  {#if opened}<SharedCard entry={opened} close={() => (opened = undefined)} />{/if}
   <div class="toast" role="status">
     {#if news}<a href="#recent" onclick={() => (news = '')}><b>You learned something new:</b> {news}</a><button aria-label="Dismiss" onclick={() => (news = '')}>×</button>{/if}
   </div>

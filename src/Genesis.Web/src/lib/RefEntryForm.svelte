@@ -13,7 +13,7 @@
   let kind = $state<RefKind>(untrack(() => at?.entry.kind ?? 'item'))
   let areas = $state.raw<Area[]>([])
   let text = ''
-  let page = $state(untrack(() => at?.entry.page ?? Math.max(0, book.offset)))
+  let page = $state(untrack(() => at?.entry.page ?? 0))
   let marking = $state(untrack(() => !at))
   let error = $state('')
   let busy = $state(false)
@@ -61,9 +61,9 @@
     <div class="fields">
       <label class="wide">Name<input data-first bind:value={name} maxlength="160" autocomplete="off" required /></label>
       <label>Kind<select bind:value={kind}>{#each Object.entries(kindName) as [k, n] (k)}<option value={k}>{n}</option>{/each}</select></label>
-      {#if marking}<label>Page<input type="number" min={1 - book.offset} max={book.pages - book.offset} value={page + 1 - book.offset} onchange={(e) => { const p = Number(e.currentTarget.value) - 1 + book.offset; if (Number.isInteger(p) && p >= 0 && p < book.pages) { page = p; areas = [] } }} /></label>{/if}
+      {#if marking}<label>Page<input type="number" min={1} max={book.pages} value={page + 1} onchange={(e) => { const p = Number(e.currentTarget.value) - 1; if (Number.isInteger(p) && p >= 0 && p < book.pages) { page = p; areas = [] } }} /></label>{/if}
     </div>
-    {#if at && !marking}<p>It covers {areas.length} {areas.length === 1 ? 'part' : 'parts'} of the book, starting on {pageOf(book, at.entry.page)}. <button type="button" class="text" onclick={() => { marking = true; areas = [] }}>Mark it out again</button></p>
+    {#if at && !marking}<p>It covers {areas.length} {areas.length === 1 ? 'part' : 'parts'} of the book, starting on {pageOf(at.entry.page)}. <button type="button" class="text" onclick={() => { marking = true; areas = [] }}>Mark it out again</button></p>
     {:else}
       <div><p><b>Drag over the part you want,</b> or choose:</p>
         <div class="seg">
@@ -74,7 +74,7 @@
       <!-- The buttons above do the same without dragging. -->
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div class="paper" bind:this={paper} onpointerdown={down} onpointermove={drag} onpointerup={up} onpointercancel={up}>
-        <PagePart book={book.id} area={{ page, x: 0, y: 0, w: 1, h: 1 }} label={pageOf(book, page)} />
+        <PagePart book={book.id} area={{ page, x: 0, y: 0, w: 1, h: 1 }} label={pageOf(page)} />
         {#each shown as a, i (i)}<i style:left="{a.x * 100}%" style:top="{a.y * 100}%" style:width="{a.w * 100}%" style:height="{a.h * 100}%"></i>{/each}
       </div>
     {/if}

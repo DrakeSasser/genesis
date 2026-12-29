@@ -9,11 +9,12 @@ var builder = WebApplication.CreateBuilder(args);
 var worldPath = Path.GetFullPath(builder.Configuration["Genesis:WorldPath"] ?? "../../world", builder.Environment.ContentRootPath);
 var samplePath = Path.GetFullPath("../../sample-world", builder.Environment.ContentRootPath);
 if (!Directory.Exists(worldPath) && Directory.Exists(samplePath)) CopyFolder(samplePath, worldPath); // a fresh clone has no world yet
-var store = new WorldStore(worldPath);
+var refs = new ReferenceStore(Path.GetFullPath(builder.Configuration["Genesis:ReferencesPath"] ?? "../../references", builder.Environment.ContentRootPath));
+var store = new WorldStore(worldPath, refs);
 builder.Services.AddSingleton(store);
 builder.Services.AddSingleton(new Publisher(store, Path.Combine(builder.Environment.ContentRootPath, "player"),
-    Path.GetFullPath(builder.Configuration["Genesis:PublishPath"] ?? "../../publish", builder.Environment.ContentRootPath)));
-builder.Services.AddSingleton(new ReferenceStore(Path.GetFullPath(builder.Configuration["Genesis:ReferencesPath"] ?? "../../references", builder.Environment.ContentRootPath)));
+    Path.GetFullPath(builder.Configuration["Genesis:PublishPath"] ?? "../../publish", builder.Environment.ContentRootPath), refs));
+builder.Services.AddSingleton(refs);
 builder.Services.AddSingleton<Revealer>();
 builder.Services.AddSingleton<LiveSite>();
 builder.Services.AddSingleton<CommentLink>();
@@ -52,7 +53,7 @@ api.MapGet("/articles/{**id}", (WorldStore store, string id) =>
 api.MapPut("/articles/{**id}", (WorldStore store, string id, ArticleSave a) =>
 {
     var before = store.Load().ById(id)?.Body ?? "";
-    var saved = store.SaveArticle(id, a.Name, a.Type, a.KnownToAll, a.Body, a.Version, a.Reference);
+    var saved = store.SaveArticle(id, a.Name, a.Type, a.KnownToAll, a.Body, a.Version, a.Reference, a.ShowReference);
     if (a.Show.Count + a.Hide.Count > 0) store.SetAccess(id, a.Show, a.Hide);
     return new { article = ArticleDto.From(store.Load(), id), filled = Todos.Between(before, saved.Body) };
 });
@@ -170,10 +171,10 @@ api.MapPost("/maps/{id}/marker", (WorldStore store, Publisher p, LiveSite site, 
 api.MapPost("/maps/reveal/preview", (Revealer r, MapReveal q) => r.PreviewMap(q.Group, q.Map, q.Pin));
 api.MapPost("/maps/reveal", (Revealer r, LiveSite site, MapReveal q) => Sent(site, r.RevealMap(q.Group, q.Map, q.Pin)));
 
-// The DM's own books. Only this computer can ask for them, and nothing here is ever given to the publisher.
+// The DM's own books. Only this computer can ask for them.
 api.MapGet("/references", (ReferenceStore refs) => refs.Books().Select(b => new
 {
-    b.Id, b.Name, b.Pages, b.Offset, Entries = b.Entries.Select(e => new RefName(e.Id, e.Name, e.Kind, e.Areas[0].Page, e.Text.Length > 170 ? e.Text[..170] + "…" : e.Text, e.Aliases)),
+    b.Id, b.Name, b.Pages, b.Shareable, Entries = b.Entries.Select(e => new RefName(e.Id, e.Name, e.Kind, e.Areas[0].Page, e.Text.Length > 170 ? e.Text[..170] + "…" : e.Text, e.Aliases)),
 }));
 api.MapGet("/references/search", (ReferenceStore refs, string q) => refs.Search(q));
 api.MapPut("/references/file", async (ReferenceStore refs, HttpRequest request, CancellationToken stop) =>
@@ -182,9 +183,28 @@ api.MapPut("/references/file", async (ReferenceStore refs, HttpRequest request, 
     if (request.HttpContext.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit) limit.MaxRequestBodySize = ReferenceStore.LargestFile + 1024;
     return Results.Ok(new { id = await refs.KeepFile(request.Body, stop) });
 });
-api.MapPut("/references/{id}", (ReferenceStore refs, HttpRequest request, string id, RefSave b) => { refs.SaveBook(id, b.Name, b.Pages, b.Offset, b.Entries); return new { id }; });
+api.MapPut("/references/{id}", (ReferenceStore refs, HttpRequest request, string id, RefSave b) => { refs.SaveBook(id, b.Name, b.Pages, b.Entries); return new { id }; });
 api.MapPut("/references/{id}/name", (ReferenceStore refs, string id, GroupName n) => { refs.RenameBook(id, n.Name); return new { id }; });
-api.MapDelete("/references/{id}", (ReferenceStore refs, string id) => { refs.DeleteBook(id); return new { id }; });
+// Players lose what they could open as soon as the book stops being shareable. What they could see is only added by a publish or a reveal.
+api.MapPut("/references/{id}/shareable", (ReferenceStore refs, WorldStore store, Publisher p, LiveSite site, string id, Confirm on) =>
+{
+    var was = refs.Book(id).Shareable;
+    refs.SetShareable(id, on.Yes);
+    return was && !on.Yes ? Rebuild(store, p, site) : Sent(site, false);
+});
+api.MapGet("/references/undrawn", (ReferenceStore refs, WorldStore store) => refs.ToDraw(store.Load().SourceNames()));
+api.MapPut("/references/pictures/{key}/{n:int}", async (ReferenceStore refs, HttpRequest request, string key, int n, CancellationToken stop) =>
+{
+    if (request.ContentType != "application/x-genesis-picture") return Results.StatusCode(415);
+    await refs.KeepPicture(key, n, request.Body, stop);
+    return Results.Ok(new { key });
+});
+api.MapDelete("/references/{id}", (ReferenceStore refs, WorldStore store, Publisher p, LiveSite site, string id) =>
+{
+    var was = refs.Book(id).Shareable;
+    refs.DeleteBook(id);
+    return was ? Rebuild(store, p, site) : Sent(site, false);
+});
 api.MapGet("/references/{id}/file", (ReferenceStore refs, HttpResponse response, string id) =>
 {
     var path = refs.FileOf(id);
@@ -215,6 +235,7 @@ app.MapGet("/preview/{group}/{when:regex(^(now|next)$)}/{file?}", (Publisher p, 
     if (file is null) return Results.Content(p.PlayerPage("/preview/assets/"), "text/html; charset=utf-8");
     if (file == "book.json") return Results.Content(Publisher.ToJson(book), "application/json");
     if (Publisher.MapFiles(book).Contains(file)) return MapFile(p.MapsDir, file, response, "no-store");
+    if (p.SharedPicture(book, file) is { } picture) { response.Headers.XContentTypeOptions = "nosniff"; return Results.File(picture, "image/webp"); }
     return file == book.Cover ? Results.File(Path.Combine(folder, file), "image/svg+xml") : Results.NotFound();
 });
 
@@ -284,21 +305,21 @@ internal sealed record FillRequest(string Text, string With, List<TodoRef> Place
 internal sealed record NewArticle(string Name, string Type, string? After, string? Chapter, bool KnownToAll, List<string> Groups);
 
 /// <param name="Groups">The groups that can see it, besides any that can because everyone does.</param>
-internal sealed record ArticleDto(string? Id, string Name, string Type, bool KnownToAll, IReadOnlyList<string> Groups, string Body, string Version, string? Reference)
+internal sealed record ArticleDto(string? Id, string Name, string Type, bool KnownToAll, IReadOnlyList<string> Groups, string Body, string Version, string? Reference, bool ShowReference)
 {
     public static ArticleDto From(World world, string id)
     {
         var a = world.ById(id) ?? throw new KeyNotFoundException(id);
-        return new(a.Id, a.Name, a.Type, a.KnownToAll, [.. world.Groups.Where(g => g.Articles.Contains(id)).Select(g => g.Id)], a.Body, a.Version, a.Reference);
+        return new(a.Id, a.Name, a.Type, a.KnownToAll, [.. world.Groups.Where(g => g.Articles.Contains(id)).Select(g => g.Id)], a.Body, a.Version, a.Reference, a.ShowReference);
     }
 }
 
 /// <summary>Only the groups that changed are sent, so a reveal made in the meantime isn't undone.</summary>
-internal sealed record ArticleSave(string Name, string Type, bool KnownToAll, string Body, string Version, List<string> Show, List<string> Hide, string? Reference = null);
+internal sealed record ArticleSave(string Name, string Type, bool KnownToAll, string Body, string Version, List<string> Show, List<string> Hide, string? Reference = null, bool? ShowReference = null);
 
 /// <summary>An entry without its text, for lists and links. Start is its first words.</summary>
 internal sealed record RefName(string Id, string Name, string Kind, int Page, string Start, IReadOnlyList<string>? Aliases);
-internal sealed record RefSave(string Name, int Pages, int Offset, List<RefEntry> Entries);
+internal sealed record RefSave(string Name, int Pages, List<RefEntry> Entries);
 
 internal sealed record ChapterDto(string? Title, string Intro, string Outro, bool KnownToAll, string Version)
 {

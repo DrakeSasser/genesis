@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace Genesis.Core;
 
 /// <summary>
@@ -9,7 +11,20 @@ public sealed partial class WorldStore
     private string SnapshotDir => Path.Combine(root, ".published");
 
     public bool HasSnapshot => Directory.Exists(Path.Combine(SnapshotDir, "articles"));
-    public WorldStore Snapshot => new(SnapshotDir);
+    public WorldStore Snapshot => Copy(SnapshotDir);
+
+    /// <summary>A published copy, or a draft of the next one.</summary>
+    internal WorldStore Copy(string at) => new(at, sources, true);
+
+    private string SourcesPath => Path.Combine(root, "sources.json");
+    private Dictionary<string, Source> ReadSources() => File.Exists(SourcesPath) ? JsonSerializer.Deserialize<Dictionary<string, Source>>(File.ReadAllText(SourcesPath), Json)! : [];
+    /// <summary>Saves which book things are in, and never anything out of the book itself.</summary>
+    internal void AddSources(World live, IEnumerable<string> names)
+    {
+        var kept = ReadSources();
+        foreach (var n in names.Select(Links.Plain)) if (live.Sources.TryGetValue(n, out var s)) kept[n] = s; else kept.Remove(n);
+        if (kept.Count > 0 || File.Exists(SourcesPath)) Write(SourcesPath, JsonSerializer.Serialize(kept.OrderBy(k => k.Key, StringComparer.Ordinal).ToDictionary(), Json) + "\n");
+    }
 
     /// <summary>Remembers the world as it is now.</summary>
     public void TakeSnapshot()
@@ -25,6 +40,8 @@ public sealed partial class WorldStore
                     Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(temp, f))!);
                     File.Copy(Path.Combine(root, f), Path.Combine(temp, f));
                 }
+            var live = Load();
+            Copy(temp).AddSources(live, live.SourceNames());
             UseSnapshot(temp);
         }
     }
@@ -36,7 +53,7 @@ public sealed partial class WorldStore
         {
             var temp = NewTemp();
             CopyFolder(SnapshotDir, temp);
-            var draft = new WorldStore(temp);
+            var draft = Copy(temp);
             var live = Load();
             foreach (var id in articles.Distinct())
             {
@@ -46,6 +63,7 @@ public sealed partial class WorldStore
                 Write(draft.PathOf(id), File.ReadAllText(PathOf(id)));
                 draft.PlaceLike(live, now);
             }
+            draft.AddSources(live, live.SourceNames(articles.ToHashSet()));
             return temp;
         }
     }

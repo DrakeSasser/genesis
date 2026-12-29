@@ -4,12 +4,13 @@ import { norm } from './markdown'
 /** One entry in one of the DM's books. */
 export interface RefAt { book: RefBook; entry: RefName }
 
-export const kindName: Record<RefName['kind'], string> = { item: 'Item', monster: 'Creature', spell: 'Spell', table: 'Table', section: 'Section' }
+export { kindName } from './kinds'
+import { kindName } from './kinds'
 const order = { monster: 0, item: 0, spell: 0, section: 1, table: 2 }
 
-/** "p. 198", as printed in the book. */
-export const pageOf = (b: RefBook, page: number) => `p. ${page + 1 - b.offset > 0 ? page + 1 - b.offset : page + 1}`
-export const about = ({ book, entry }: RefAt) => `${entry.kind === 'section' ? '' : kindName[entry.kind] + ', '}${book.name}, ${pageOf(book, entry.page)}`
+/** The file's own count, which works for part of a book as well. The printed number can be a page or two off. */
+export const pageOf = (page: number) => `PDF p. ${page + 1}`
+export const about = ({ book, entry }: RefAt) => `${entry.kind === 'section' ? '' : kindName[entry.kind] + ', '}${book.name}, ${pageOf(entry.page)}`
 
 class Refs {
   books = $state.raw<RefBook[]>([])

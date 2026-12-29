@@ -7,7 +7,7 @@ interface Row { label: string; value: string }
 interface ArticleText { name: string; facts: Row[]; blocks: { text: string; rows?: Row[] | null }[] }
 
 const plain = (markdown: string) =>
-  markdown.replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/^\s*(?:\d+\.|[-*+])\s+/gm, '')
+  markdown.replace(/\{source: ([^|}]*)[^}]*\}/g, '$1').replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/^\s*(?:\d+\.|[-*+])\s+/gm, '')
 
 /** Everything a reader sees in one article, in order. */
 export const lettersOf = (a: ArticleText) => {

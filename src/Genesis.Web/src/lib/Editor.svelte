@@ -2,6 +2,7 @@
   import { onMount, tick } from 'svelte'
   import { api, ApiError, type Article, type Book, type ChapterText, type NamedId, type OutlineText, type Panel, type Replaced } from './api'
   import Access from './Access.svelte'
+  import BookLinks from './BookLinks.svelte'
   import PickRef from './PickRef.svelte'
   import { refs } from './refs.svelte'
   import TextBox from './TextBox.svelte'
@@ -112,7 +113,7 @@
       <button type="button" onclick={() => box?.block('read-aloud')}>Read aloud</button>
       <button type="button" onclick={() => { if (!box?.unblock()) status = 'Put the cursor inside a block first' }}>Remove block</button>
       <button type="button" onclick={() => box?.mark('[[', ']]')}>Link</button>
-      {#if refs.books.length}<button type="button" onclick={() => box?.mark('[[ref:', ']]')} {@attach tip('Link to an entry in your books. Players see only the words')}>Book link</button>{/if}
+      {#if refs.books.length}<button type="button" onclick={() => box?.mark('[[ref:', ']]')} {@attach tip('Link to an entry in your books')}>Book link</button>{/if}
       <button type="button" onclick={() => box?.mark('{todo: ', '}')}>To-do</button>
     </div>
   {/snippet}
@@ -121,17 +122,19 @@
     <div class="fields">
       <label class="wide">Name<input id="f-name" bind:value={article.name} maxlength="120" required /></label>
       <label>Type<select id="f-type" bind:value={article.type}>{#each types as t (t)}<option>{t}</option>{/each}</select></label>
-      {#if refs.books.length || article.reference}<PickRef bind:value={() => article?.reference ?? '', (v) => { if (article) article.reference = v || null }} name={article.name} />{/if}
+      {#if refs.books.length || article.reference}<PickRef bind:value={() => article?.reference ?? '', (v) => { if (article) { article.reference = v || null; if (!v) article.showReference = false } }} bind:show={article.showReference} name={article.name} />{/if}
       <Access bind:all={article.knownToAll} bind:groups={article.groups} choices={groups} {had} />
     </div>
     {@render tools()}
     <TextBox bind:this={box} bind:value={article.body} names={names.map((n) => n.name)} refs={refs.names} label="Article text" />
+    <BookLinks bind:text={article.body} />
   {:else if chapter}
     <div class="fields">
       <label>Players<select id="f-known" bind:value={chapter.knownToAll}><option value={false}>Intro and outro hidden</option><option value={true}>Shown to anyone who can see this chapter</option></select></label>
     </div>
     {@render tools()}
-    <TextBox bind:this={box} bind:value={chapter[which]} names={names.map((n) => n.name)} label="Chapter {which}" />
+    <TextBox bind:this={box} bind:value={chapter[which]} names={names.map((n) => n.name)} refs={refs.names} label="Chapter {which}" />
+    <BookLinks bind:text={chapter[which]} />
   {:else if outline}
     <p class="help"><b># Title</b> starts a chapter. <b>= Title</b> is a heading inside it. Every other line is an article's name. Indent two spaces to nest. Move lines to reorder the book.</p>
     <TextBox bind:value={outline.text} names={[]} label="Outline" />

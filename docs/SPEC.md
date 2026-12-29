@@ -47,7 +47,7 @@ There are no accounts or roles. The two are separate programs with separate data
 | Groups | Several player groups, each with its own knowledge and link | 5 |
 | Reveal | Shows a group an article or one DM-only block, after showing the exact text. Can be taken back | 5 |
 | Maps | Pictures or moving maps with zoom, pins, notes, and a marker for each group. A pin's note also shows in its article | 7a |
-| References | The DM's own PDFs, searchable, with links from articles that open the entry. Never sent to players | 7b |
+| References | The DM's own PDFs, searchable, with links from articles that open the entry. Players see which book something is from, if the DM lets them. They can open linked entries only from books marked shareable | 7b |
 | Story beats | A page of the moments when the party learns something, what each reveals, and how far each group has got | 7 |
 | Publish | Sends all edits, after listing what each group will newly see | 8 |
 | Live updates | Uploads to Cloudflare Pages by itself. Open player pages update within about half a minute | 8 |
@@ -84,7 +84,8 @@ Text always moves in this order: **files, then the filter, then assembly, then t
 | `Comments.cs` | Comments: the DM's own, the copy of players', and which groups can read the text one is on |
 | `Beats.cs` | Story beats: what each reveals, and how far each group has got |
 | `Maps.cs` | Maps, pins and markers, who may see them, and keeping uploaded files |
-| `References.cs` | The DM's books and what was found in them. Has nothing to do with `World` or `Publisher`, on purpose |
+| `References.cs` | The DM's books and what was found in them. `WorldStore` and `Publisher` only get it as `ISources`, on purpose |
+| `Sources.cs` | `ISources`, which is all the player site can ask about the books, and reading `[[ref:…]]` links |
 | `Todos.cs` | Finds, fills in and restores `{todo}` markers, and works out what an edit replaced |
 
 ### Genesis.Api: the local server
@@ -114,7 +115,9 @@ Text always moves in this order: **files, then the filter, then assembly, then t
 | `mapfile.ts` | Opens a chosen file and makes the players' copy, in the browser |
 | `findentries.ts` | Finds entries in the words on a book's pages. No PDF or browser code in it |
 | `bookfile.ts` | Reads and draws PDFs with `pdf.js`, which loads only when a book is opened |
-| `refs.svelte.ts` | The list of entries, and finding one by name |
+| `refs.svelte.ts`, `kinds.ts` | The list of entries, and finding one by name |
+| `BookLinks.svelte`, `booklinks.ts` | The tick boxes under a text box, for which links show players their source |
+| `SharedCard.svelte` | For players: an entry they may open |
 | `RefsPage.svelte`, `RefBookForm.svelte`, `RefEntryForm.svelte` | The References page, adding a book, and fixing an entry |
 | `RefCard.svelte`, `PagePart.svelte` | The card for one entry, and drawing part of a page |
 | `PickRef.svelte`, `RefNote.svelte` | Which entry an article is, while editing and in the book |
@@ -161,6 +164,7 @@ An article's id is its path, such as `person/captain-vey`. It stays the same whe
 | `visibility` | `players` means every group knows it from the start. Anything else means hidden. New articles start hidden |
 | `aliases` | Other names that links can use |
 | `reference` | The name of an entry in the DM's books. Only the DM sees it |
+| `show_reference` | `true` when players may see which book that entry is in |
 | `secret_name` | `true` when the name alone is a spoiler |
 | `reveals` | Old. Lists typed into scenes become story beats until `beats.json` exists, and are ignored after that |
 | `level`, `school`, `casting_time`, `range`, `components`, `duration`, `species`, `gender`, `height`, `weight`, `eyes`, `hair`, `skin` | Shown as a list of facts |
@@ -172,7 +176,8 @@ Only name, type, the reference and who can see it can be changed in the app. The
 | Syntax | Purpose | Players get |
 |---|---|---|
 | `[[Saltmere]]`, `[[Captain Vey\|the Captain]]` | Link by name or alias | A link if they know it, plain text if not |
-| `[[ref:Lantern of Tides]]`, `[[ref:Lantern of Tides\|the lantern]]` | Open an entry in the DM's own books | Plain text |
+| `[[ref:Lantern of Tides]]`, `[[ref:Lantern of Tides\|the lantern]]` | Open an entry in the DM's own books | The first: the name and its source. The second: only the words |
+| `[[ref:Lantern of Tides\|the lantern\|show]]` | The same | The words and the source |
 | `:::dm #id` ... `:::` | DM-only section. The id is added when saving | Nothing, until revealed |
 | `{dm: text}` | DM-only words inside a sentence. Can't be revealed on its own | Nothing |
 | `:::hook` ... `:::` | Something that might happen | Nothing |
@@ -317,7 +322,7 @@ A map is a picture with pins. Maps and pins follow the same rules as articles: h
 
 ## 7b. References
 
-The DM's own books, as PDFs, to look things up in and link to. **For the DM only.** Most of these books may not be shared, so nothing from them is sent to players, and they are kept out of both repos.
+The DM's own books, as PDFs, to look things up in and link to. Most of these books may not be shared, so players get at most a book's name and a page number unless the DM marks the book shareable. All of them are kept out of both repos.
 
 | Where | What it does |
 |---|---|
@@ -327,7 +332,7 @@ The DM's own books, as PDFs, to look things up in and link to. **For the DM only
 | `[[ref:Name]]` in an article | A link that opens the entry |
 | **In your books**, while editing an article | Says which entry the article is. The DM then sees the start of that entry at the end of the article. If a name is close, it is offered |
 
-**A card** shows an entry over the page. **Entry** is how it looks in the book. **Text** is only the words, in the reader's own font and size. **Page** is the whole page, and turns to the ones around it. Page numbers are the printed ones where Genesis can work them out, and the file's own otherwise. While a page is being drawn, the card says so.
+**A card** shows an entry over the page. **Entry** is how it looks in the book. **Text** is only the words, in the reader's own font and size. **Page** is the whole page, and turns to the ones around it. Page numbers are always the file's own, shown as "PDF p. 12", so they also work for part of a book. The printed number can differ. While a page is being drawn, the card says so.
 
 ### Finding entries
 
@@ -342,9 +347,10 @@ The browser reads the PDF and looks for headings. A heading and what follows it,
 | Section | Any other heading |
 
 - **Page layouts it knows:** one, two or three columns, two facing pages saved as one, a title or box that goes across two columns, and a creature's box set into the columns around it.
-- **Headings are found by size or capitals.** Fonts that draw every letter as a capital often store a mix, such as "DiEt". Those names are put right.
+- **Headings are found by size, capitals, or a font that is only used for headings.** Spells, items and creatures are also found from the line under the name. Fonts that draw every letter as a capital often store a mix, such as "DiEt". Those names are put right.
+- Text drawn twice in one spot, as an outline or shadow, is read once. Contents pages are ignored.
 - Credits, such as "Written by", and the labels in a stat block aren't headings.
-- Small headings used three or more times, such as "Background", aren't listed. They stay part of whatever they are under.
+- Small headings used three or more times, such as "Background", and big ones used five or more times, such as "Clues", aren't listed. They stay part of whatever they are under.
 - **These are guesses.** The DM can change a name or a kind, mark out a different part of the page, or remove or add an entry. A link to the old name still works.
 - The picture is the book's own page, so a mistake in reading affects the name and the Text view, never what the Entry view says.
 - A scan with no text in it can be opened and marked out by hand. Genesis doesn't read words out of pictures.
@@ -356,7 +362,27 @@ The browser reads the PDF and looks for headings. A heading and what follows it,
 
 - `.gitignore` keeps the folder out of the app's repo, and it isn't inside `world/`, so it isn't in the world's either. **It needs its own backup.** The PDFs can be added again, but corrections would be lost.
 - An article holds only an entry's name, never its text. On a computer without the book, the link says so.
-- The code that makes player pages is never given the folder. For players, a `[[ref:…]]` link is plain words, and which entry an article is gets left out. A check covers both.
+- The code that makes player pages is never given the folder, only `ISources`. That can say which book and page a name is in, and hand over an entry of a shareable book. It can't list, search or open a book.
+
+### What players get
+
+| The DM writes | The book isn't shareable | The book is shareable |
+|---|---|---|
+| `[[ref:Name]]` | Name (Book, PDF p. 12) | A link that opens the entry |
+| `[[ref:Name\|words]]` | Only the words | Only the words |
+| `[[ref:Name\|words\|show]]` | words (Book, PDF p. 12) | A link that opens the entry |
+| The article's own entry, under **In your books** | Nothing, unless its box is ticked. Then "From Book, PDF p. 12" at the end | The same, as a link |
+
+- **A link with its own words hides its source** until the DM ticks its box. The words may be there to hide what something is, and a page number would tell anyone with the book.
+- **The boxes** are listed under the text box. Ticking one changes the link in the text.
+- **Hidden links are never looked up** for the player site, so there's nothing about them to leak.
+- **Shareable** is a box on each book, off at first. It asks the DM to check they're allowed to share the book. Players get only linked entries in text they can see: the picture, the words, the name and the page. Never the rest of the book, and they can't search it.
+- **Nothing new goes out unseen.** Which book and page each name is in is saved with every publish, in `world/.published/sources.json`, and by a reveal for what it reveals. The publish window lists new sources and new entries, and the reveal panel shows them in the text.
+- **Turning sharing off, or removing the book, takes its entries down at once.** The name and page stay until the next publish.
+- **The pictures** are drawn by the DM's browser, because the server can't read PDFs. They're made in the background and kept in `references/`, in the book's `shared` folder. If one is missing, players see the source instead of a link.
+- A secret name inside a shared entry stops a publish, as it does anywhere else.
+- On a phone, a wide entry opens as text first. Its picture keeps a readable size and scrolls sideways.
+
 
 ## 8. Publishing
 
@@ -439,7 +465,11 @@ Examples use the Curse of Strahd setting with our own text. The player half must
 | Matching to-dos | Always ask, never change silently | Identical words can need different answers |
 | Rules edition | 2024 by default, 2014 for comparison | What the DM's games use |
 | The DM's books | On their computer only, in neither repo | They were bought to use, not to share |
+| Page numbers in books | The file's own | Always the same rule, and it works for part of a book. The book's name is what matters most |
+| Showing players a source | Plain links do. Links with their own words don't, until ticked | Forgetting costs a page number, not a secret |
+| Sharing a book | Off for each book, and only linked entries when on | Most books can't be shared |
 | What a reference card shows | The book's own page, cut to the entry | Text pulled from a PDF loses tables and order. The picture can't be wrong |
+| An entry that makes no sense | Left out, and the rest of the book is added | One bad guess used to stop a whole book |
 | Finding entries | Guessed from headings, and corrected by hand | Every publisher lays books out differently, so there is nothing exact to rely on |
 | Packages | None in .NET, few in the front end. `pdf.js` is the largest, and only the DM's page has it | Light, and little to keep updated |
 
@@ -451,10 +481,9 @@ Examples use the Curse of Strahd setting with our own text. The player half must
 - There is one person at the keyboard: no sign-in, and no protection if someone else uses the computer.
 - To-dos in pin notes aren't in the to-do list, and `:::dm` parts of a note can't be revealed on their own.
 - Moving maps are sent as they are, including any details stored in the file.
-- Entries in books are guesses. Names drawn as artwork, scans and unusual layouts give odd names or edges. Tried on one official book (a scan, 260 pages in a few seconds), one third-party release in facing pages, and made-up pages in one, two and three columns.
+- Entries in books are guesses. Names drawn as artwork, scans and unusual layouts give odd names or edges. Tried on one official book (a scan, 260 pages in a few seconds), two third-party adventures or releases, a 255-page third-party handbook, and made-up pages in one, two and three columns.
 - Improvements to finding entries reach a book only when it is added again, which loses corrections made by hand.
 - Books made for printing have very large pictures, so a page can take several seconds to draw the first time. The card says so, and **Text** works straight away.
-- In a file of facing pages, page numbers are the file's own, not the printed ones.
 - Marking out an entry by hand covers one part of one page.
 - A PDF that needs a password can't be added.
 - No spelling tolerance in search, no offline copy, no built-in rules.
@@ -490,8 +519,6 @@ Wanted. Maps built the first part: each group has a marker, and pins that are on
 ### 13.2 Built-in rules
 
 The other half of references (section 7b), and the part players can use: the free 2014 and 2024 rules, found and shown the same way as the DM's own books. Sections 14.1 to 14.3 have the details.
-
-- **Proposed:** a book the DM wrote, or may share, can be marked as shareable, so its cards work for players too.
 
 ### 13.3 DM on a phone
 

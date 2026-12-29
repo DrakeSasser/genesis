@@ -21,6 +21,7 @@
   import PaneToggle from './lib/PaneToggle.svelte'
   import PlayerView from './lib/PlayerView.svelte'
   import PublishPanel from './lib/PublishPanel.svelte'
+  import { drawShared } from './lib/bookfile'
   import RefCard from './lib/RefCard.svelte'
   import RefEntryForm from './lib/RefEntryForm.svelte'
   import RefNote from './lib/RefNote.svelte'
@@ -139,6 +140,7 @@
   async function refresh() {
     ;[book, todos, beats, players] = await Promise.all([api.book(), api.todos(), api.beats(), api.publishPreview()])
     await tick()
+    drawShared().then(async (made) => { if (made) players = await api.publishPreview() }).catch(() => {}) // in the background, so a reveal at the table doesn't wait
   }
 
   async function show(next: typeof page) {
@@ -158,6 +160,7 @@
   async function followed(e: MouseEvent) {
     const ref = (e.target as Element).closest?.<HTMLElement>('[data-ref]')
     if (ref) { look(ref.dataset.ref!); return }
+    if ((e.target as Element).closest?.('[data-shared]')) return // in a preview, where it only shows what players get
     const place = mapLink((e.target as Element).closest?.('a[href^="#"]')?.getAttribute('href'), maps)
     if (place) { e.preventDefault(); showMap(place); return }
     const to = page !== 'book' && (e.target as Element).closest?.('a[href^="#"]')?.getAttribute('href')
@@ -350,7 +353,7 @@
         </div>
         <SearchBox book={{ ...book, maps }} more={(q) => refs.search(q, 5).map((at) => ({ name: at.entry.name, about: about(at), open: () => look(at.entry.name, at) }))} />
         {#snippet mapsButton(about: string)}<button aria-pressed={page === 'maps'} onclick={() => (page === 'maps' ? show('book') : showMap(mapAt))} {@attach tip(about)}>Maps</button>{/snippet}
-        {#snippet refsButton()}<button aria-pressed={page === 'refs'} onclick={() => show(page === 'refs' ? 'book' : 'refs')} {@attach tip('Look things up in your own books. Only you can see them')}>References</button>{/snippet}
+        {#snippet refsButton()}<button aria-pressed={page === 'refs'} onclick={() => show(page === 'refs' ? 'book' : 'refs')} {@attach tip('Look things up in your own books')}>References</button>{/snippet}
         {#snippet beatsButton(about: string)}<button aria-pressed={page === 'beats'} onclick={() => show(page === 'beats' ? 'book' : 'beats')} {@attach tip(about)}>Story beats</button>{/snippet}
         {#if mode === 'build'}
           <button class="sq" aria-label="Show articles" aria-pressed={seams} onclick={() => { const back = hold(true); seams = !seams; back() }} {@attach tip('Show where each article begins, who knows it, and where intros can go')}><Icon name="edges" /></button>
@@ -384,10 +387,10 @@
     <div class="view">
       <Contents {book} />
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-      <main hidden={page !== 'book'} onclick={clicked} onkeydown={pressed} {@attach tips}><BookView {book} {seams} {mode} group={group?.name} {open} beat={(id) => { const b = beats.find((x) => x.id === id); if (b && mode === 'play') reach(b); else if (b) open({ kind: 'beat', beat: b }) }} comment={commentOn} counts={comments.openIn} pins={pinsOn} showPin={(map, pin) => showMap({ map, pin })} quiet={hidden}>{#snippet after(i)}{#if i.reference}<RefNote name={i.reference} open={look} />{/if}{/snippet}</BookView></main>
+      <main hidden={page !== 'book'} onclick={clicked} onkeydown={pressed} {@attach tips}><BookView {book} {seams} {mode} group={group?.name} {open} beat={(id) => { const b = beats.find((x) => x.id === id); if (b && mode === 'play') reach(b); else if (b) open({ kind: 'beat', beat: b }) }} comment={commentOn} counts={comments.openIn} pins={pinsOn} showPin={(map, pin) => showMap({ map, pin })} quiet={hidden}>{#snippet after(i)}{#if i.reference}<RefNote name={i.reference} shown={!!i.showReference} open={look} />{/if}{/snippet}</BookView></main>
       {#if page === 'book'}<CommentLayer {comments} {book} start={(t) => comment(t)} openThread={(id) => comment(undefined, id)} />{/if}
       {#if page === 'beats'}<main class="beats"><BeatsPage {beats} {mode} {groups} {group} {reach} edit={(beat) => open({ kind: 'beat', beat })} add={() => open({ kind: 'beat' })} go={goToArticle} changed={refresh} /></main>{/if}
-      {#if page === 'refs'}<main class="beats refs"><RefsPage {mode} open={(at) => look(at.entry.name, at)} /></main>{/if}
+      {#if page === 'refs'}<main class="beats refs"><RefsPage {mode} changed={refresh} sent={watchSite} open={(at) => look(at.entry.name, at)} /></main>{/if}
       {#if page === 'maps'}<main class="maps"><MapsDm {maps} {mode} {groups} {group} bind:at={mapAt} article={(a) => goToArticle(a)} quiet={hidden} changed={refresh} sent={watchSite} /></main>{/if}
       {#if page === 'help'}<main class="guide"><HelpPage back={() => show('book')} intro="The first half is exactly what your players see under Help. Yours follows it.">{#snippet more()}<HelpDm />{/snippet}</HelpPage></main>{/if}
       {#if panel}{#key `${opened} ${panel.kind === 'reveal' ? group?.id : ''}`}
@@ -402,7 +405,7 @@
     {#if making}<NewArticle from={making} {book} created={made} close={() => (making = undefined)} />{/if}
     {#if publishing}<PublishPanel {players} {site} changed={() => saved()} sent={watchSite} settings={() => { publishing = false; settings = 'groups' }} close={() => (publishing = false)} />{/if}
     {#if looking}{#key looking}<RefCard name={looking.name} first={looking.at} library={() => { looking = undefined; show('refs') }} edit={mode === 'build' ? (at) => { looking = undefined; fixing = at } : undefined} close={() => (looking = undefined)} />{/key}{/if}
-    {#if fixing}<RefEntryForm book={fixing.book} at={fixing} close={() => (fixing = undefined)} saved={async () => { await refs.refresh(); fixing = undefined }} />{/if}
+    {#if fixing}<RefEntryForm book={fixing.book} at={fixing} close={() => (fixing = undefined)} saved={async () => { await refs.refresh(); fixing = undefined; refresh() }} />{/if}
     {#if settings}<SettingsWindow start={settings} bind:colors {players} {site} comments={comments.state} changed={() => saved()} sent={watchSite} {turnComments} help={showHelp} close={() => (settings = undefined)} />{/if}
     {#if fillings.length}{#key fillings[0]}<FillTodo filling={fillings[0]} done={filledIn} close={(f) => (fillings = fillings.filter((x) => x !== f))} />{/key}{/if}
     <div class="toast" role="status">{#if undo}<span>{undo.message}</span>{#if undo.files.length}<button onclick={undoFill}>Undo</button>{/if}<button aria-label="Dismiss" onclick={() => (undo = undefined)}>×</button>{:else if toast}<span>{toast}</span>{#if site?.state === 'failed'}<button onclick={async () => { await api.sendSite(); watchSite() }}>Send again</button>{/if}{/if}</div>

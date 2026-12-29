@@ -48,11 +48,11 @@
       {#if all.length > 1}<select aria-label="Other entries with this name" value={String(Math.min(n, all.length - 1))} onchange={(e) => (n = Number(e.currentTarget.value))}>{#each all as a, i (a.book.id + a.entry.id)}<option value={String(i)}>{about(a)}</option>{/each}</select>{/if}
       {#if page !== undefined}
         <div class="seg turn"><button type="button" class="sq quiet" aria-label="Previous page" disabled={page <= 0} onclick={() => page!--} {@attach tip('Previous page')}><Icon name="left" /></button>
-          <span role="status">{pageOf(at.book, page)}</span>
+          <span role="status">{pageOf(page)}</span>
           <button type="button" class="sq quiet" aria-label="Next page" disabled={page >= at.book.pages - 1} onclick={() => page!++} {@attach tip('Next page')}><Icon name="right" /></button></div>
       {/if}
     </div>
-    {#if page !== undefined}<PagePart book={at.book.id} area={{ page, x: 0, y: 0, w: 1, h: 1 }} label="{at.book.name}, {pageOf(at.book, page)}. Choose Text to read an entry as words." />
+    {#if page !== undefined}<PagePart book={at.book.id} area={{ page, x: 0, y: 0, w: 1, h: 1 }} label="{at.book.name}, {pageOf(page)}. Choose Text to read an entry as words." />
     {:else if !entry}<p class="help">Opening it.</p>
     {:else if words}<div class="words">{#each entry.text.split('\n\n') as t, i (i)}<p>{t}</p>{:else}<p class="empty">There are no words to show. Look at the page instead.</p>{/each}</div>
       <p class="help">Taken from the page by computer, so check anything that looks odd.</p>

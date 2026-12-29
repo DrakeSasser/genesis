@@ -18,6 +18,7 @@
     <li><b>Search</b> is at the top. Spelling has to be right, but accents and apostrophes don't matter.</li>
     <li><b>Contents</b> lists every chapter. On a phone it's above the book, and you tap to open it. On a computer it's on the left, and you can collapse sections, drag it wider or hide it.</li>
     <li><b>Underlined names</b> jump to that article. If a name isn't underlined, there's nothing more to read about it yet.</li>
+    <li><b>A book's name and page in brackets</b> tells you where something is from, if you have that book. A <b>double underline</b> opens that part of the book here.</li>
   </ul>
   <figure>
     <figcaption>An article looks like this</figcaption>

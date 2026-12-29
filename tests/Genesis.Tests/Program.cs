@@ -636,24 +636,109 @@ Check("Renaming an article updates the pins that link to it", w =>
     Has(w.Store.Load().Maps[0].Pins.First(p => p.Name == "Harbor").Note, "[[Port]]");
 });
 
-Check("Nothing from the DM's books reaches players", w =>
+Check("Players only learn where something is from if the DM lets them, and get nothing out of the book", w =>
 {
-    w.Fixture();
-    var refs = new ReferenceStore(Path.Combine(w.Root, "references"));
-    var id = refs.KeepFile(new MemoryStream("%PDF-1.7 not really"u8.ToArray()), default).GetAwaiter().GetResult();
-    refs.SaveBook(id, "The Costly Tome", 10, 0, [new("", "Lyre of Testing", "item", [new(3, .1, .1, .4, .2)], "Printed words from the tome.")]);
+    var (refs, id, _) = w.BookFixture();
+    True(!refs.Book(id).Shareable, "books start private");
     var town = w.Get("place/town");
-    w.Store.SaveArticle(town.Id, town.Name, town.Type, false, "Hear the [[ref:Lyre of Testing|old lyre]], or a [[ref:Lyre of Testing]].", town.Version, "Lyre of Testing");
-    Has(w.Text("dm"), "{ref: Lyre of Testing|old lyre}"); Has(w.Text("dm"), "\"Reference\":\"Lyre of Testing\"");
+    string Body(string s) { town = w.Get("place/town"); w.Store.SaveArticle(town.Id, town.Name, town.Type, false, s, town.Version, "Lyre of Testing"); return s; }
+    Body("Hear the [[ref:Lyre of Testing|old lyre]], or a [[ref:lyre of testing]], or the [[ref:Lyre of Testing|loud one|show]], or a [[ref:Nothing Known]]. {dm: [[ref:Hidden Drum]]}");
+    Has(w.Text("dm"), "{ref: Lyre of Testing|old lyre|}"); Has(w.Text("dm"), "{ref: lyre of testing|lyre of testing|source}"); Has(w.Text("dm"), "\"Reference\":\"Lyre of Testing\"");
     var (map, _) = w.MapFixture();
     w.Store.AddPin(map, new("Shop", "Sells the [[ref:Lyre of Testing|lyre]].", .1, .1, "small", "#112233", null, null, true));
     w.Store.SetAccess("map/" + map, ["tuesday"], []);
-    w.Publisher(out var output).Publish();
-    var all = string.Join("\n", Directory.EnumerateFiles(output, "*", SearchOption.AllDirectories).Select(File.ReadAllText));
-    Has(all, "Hear the old lyre, or a Lyre of Testing."); Has(all, "Sells the lyre.");
-    foreach (var s in new[] { "ref:", "Costly Tome", "Printed words", "\"reference\"", id }) Lacks(all, s);
+    var site = w.Publisher(out var output, refs); site.Publish();
+    string All() => string.Join("\n", Directory.EnumerateFiles(output, "*", SearchOption.AllDirectories).Select(File.ReadAllText));
+    Has(All(), "Hear the old lyre, or a {source: lyre of testing|The Costly Tome|4|}, or the {source: loud one|The Costly Tome|4|}, or a Nothing Known."); Has(All(), "Sells the lyre.");
+    foreach (var s in new[] { "ref:", "Printed words", "\"reference\"", "showReference", "\"source\"", "Hidden Drum", "Drum", id }) Lacks(All(), s);
+    // Which entry an article is stays private too, until its box is ticked. Then players get the book and page.
+    town = w.Get("place/town");
+    w.Store.SaveArticle(town.Id, town.Name, town.Type, false, "A lyre.", town.Version, null, true);
+    Has(File.ReadAllText(Path.Combine(w.Root, "articles/place/town.md")), "show_reference: true");
+    Has(string.Join(";", site.Preview().Single(g => g.Id == "tuesday").Changed), "Town");
+    site.Publish(); Has(All(), "{source: |The Costly Tome|4|}"); Lacks(All(), "Lyre of Testing");
+    town = w.Get("place/town"); w.Store.SaveArticle(town.Id, town.Name, town.Type, false, "A lyre.", town.Version, "");
+    Lacks(File.ReadAllText(Path.Combine(w.Root, "articles/place/town.md")), "reference");
+    // Nothing out of the books is kept with the world.
     foreach (var f in Directory.EnumerateFiles(Path.Combine(w.Root, ".published"), "*", SearchOption.AllDirectories)) Lacks(File.ReadAllText(f), "Printed words");
     Has(File.ReadAllText(Path.Combine(repo, ".gitignore")), "/references/");
+});
+
+Check("A source reaches players only by a publish or a reveal, never on the back of another one", w =>
+{
+    var (refs, id, _) = w.BookFixture();
+    var town = w.Get("place/town");
+    w.Store.SaveArticle(town.Id, town.Name, town.Type, false, "A [[ref:Lyre of Testing]] and a [[ref:Hidden Drum]].", town.Version);
+    var site = w.Publisher(out var output, refs); site.Publish();
+    // As it was before Genesis kept sources: links are out there, and nobody has checked what they would say.
+    File.Delete(Path.Combine(w.Root, ".published", "sources.json"));
+    string Page(string g) => File.ReadAllText(Path.Combine(output, w.Store.Load().Groups.First(x => x.Id == g).Link, "book.json"));
+    new Revealer(w.Store, site).Reveal("tuesday", [new("person/rook")]);
+    Has(Page("tuesday"), "A Lyre of Testing and a Hidden Drum."); Lacks(Page("tuesday"), "Tome");
+    // Revealing an article with a source says so first.
+    var rook = w.Get("person/rook"); w.Store.SaveArticle(rook.Id, rook.Name, rook.Type, false, "Carries a [[ref:Hidden Drum]].", rook.Version);
+    var preview = new Revealer(w.Store, site).Preview("sunday", [new("person/rook")]);
+    Has(string.Join(";", preview.Shown.SelectMany(s => s.Blocks).Select(b => b.Text)), "{source: Hidden Drum|The Costly Tome|6|}");
+    // The same words elsewhere would change as well, so that is shown, and only for what is being revealed.
+    True(preview.Shown.Any(s => s.Name == "Town"), "the change to Town is shown"); Lacks(string.Join(";", preview.Shown.SelectMany(s => s.Blocks).Select(b => b.Text)), "Lyre of Testing|");
+    // Renaming the book waits for a publish.
+    site.Publish(); refs.RenameBook(id, "Another Name"); new Revealer(w.Store, site).TakeBack("tuesday", new("person/rook"));
+    Has(Page("tuesday"), "The Costly Tome"); Lacks(Page("tuesday"), "Another Name");
+});
+
+Check("Files written by an older Genesis still open", w =>
+{
+    var (refs, id, _) = w.BookFixture();
+    var site = w.Publisher(out var output, refs); site.Publish();
+    var path = Path.Combine(output, w.Store.Load().Groups.First(g => g.Id == "tuesday").Link, "book.json");
+    // Each of these was added after somebody had already published.
+    var page = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+    foreach (var part in new[] { "shared", "maps", "recent" })
+    {
+        page.Remove(part); File.WriteAllText(path, page.ToJsonString());
+        Equal(0, site.Preview().Single(g => g.Id == "tuesday").Changed.Count, "without " + part);
+    }
+    foreach (var broken in new[] { "{}", "", "not json" }) { File.WriteAllText(path, broken); True(site.Preview().Single(g => g.Id == "tuesday").Added.Contains("Town"), "still previews"); }
+    File.Delete(Path.Combine(w.Root, ".published", "sources.json")); site.WriteSite();
+    // A book from before sharing, when printed page numbers were kept.
+    File.WriteAllText(Path.Combine(w.Root, "references", id, "entries.json"), $$"""{"id":"{{id}}","name":"Old","pages":10,"offset":1,"entries":[{"id":"e-1","name":"Lyre","kind":"item","areas":[{"page":3,"x":0.1,"y":0.1,"w":0.4,"h":0.2}],"text":"Words"}]}""");
+    True(!refs.Book(id).Shareable, "private"); Equal(4, refs.Find(["lyre"])["lyre"].Page);
+});
+
+Check("Players can open only linked entries of a shareable book, and only while it is shareable", w =>
+{
+    var (refs, id, draw) = w.BookFixture();
+    var town = w.Get("place/town");
+    w.Store.SaveArticle(town.Id, town.Name, town.Type, false, "A [[ref:Lyre of Testing]], and [[ref:Hidden Drum|a sound]]. {dm: [[ref:Third Thing]]}", town.Version);
+    Equal(0, refs.ToDraw(w.Store.Load().SourceNames()).Count); // a private book is never drawn
+    refs.SetShareable(id, true);
+    var waiting = refs.ToDraw(w.Store.Load().SourceNames());
+    Equal(2, waiting.Count); // not the one whose link keeps its source to itself
+    var site = w.Publisher(out var output, refs);
+    string Of(string g, string f) => Path.Combine(output, w.Store.Load().Groups.First(x => x.Id == g).Link, f);
+    site.Publish(); Has(File.ReadAllText(Of("tuesday", "book.json")), "|The Costly Tome|4|}"); Lacks(File.ReadAllText(Of("tuesday", "book.json")), "Printed words"); // no picture yet, so only the source
+    foreach (var u in waiting) draw(u);
+    Equal(0, refs.ToDraw(w.Store.Load().SourceNames()).Count);
+    var key = waiting.Single(u => u.Areas[0].Page == 3).Key;
+    Equal("Lyre of Testing (The Costly Tome)", string.Join(";", site.Preview().Single(g => g.Id == "tuesday").Opens));
+    site.Publish();
+    var page = File.ReadAllText(Of("tuesday", "book.json"));
+    Has(page, $"|4|{key}}}"); Has(page, "Printed words from the tome."); True(File.Exists(Of("tuesday", key + "-0.webp")), "the picture is sent");
+    foreach (var s in new[] { "Drum words", "Third words", id }) Lacks(page, s);
+    Equal(1, Directory.EnumerateFiles(output, "*.webp", SearchOption.AllDirectories).Count(f => f.Contains(w.Store.Load().Groups.First(x => x.Id == "tuesday").Link)));
+    Lacks(File.ReadAllText(Of("nobody", "book.json")), "Printed words"); True(!File.Exists(Of("nobody", key + "-0.webp")), "not for a group that can't see the link");
+    foreach (var f in Directory.EnumerateFiles(Path.Combine(w.Root, ".published"), "*", SearchOption.AllDirectories)) Lacks(File.ReadAllText(f), "Printed words");
+    // A secret name inside the entry stops it, as it would anywhere else.
+    refs.SaveEntry(id, refs.Entry(id, "e-1") with { Text = "Made by the Hidden Order." });
+    Throws<InvalidEditException>(() => site.Publish()); refs.SaveEntry(id, refs.Entry(id, "e-1") with { Text = "Printed words from the tome." });
+    // Turning it off takes it down the next time the site is written, without a publish.
+    refs.SetShareable(id, false); site.WriteSite();
+    Lacks(File.ReadAllText(Of("tuesday", "book.json")), "Printed words"); Has(File.ReadAllText(Of("tuesday", "book.json")), "|The Costly Tome|4|}"); True(!File.Exists(Of("tuesday", key + "-0.webp")), "the picture is gone");
+    Equal(null, refs.Picture(key + "-0.webp")); Equal(null, refs.Picture("../" + id + "/book.pdf"));
+    // Reading a book again keeps the choice, and marking an entry out again needs a new picture.
+    refs.SetShareable(id, true); refs.SaveBook(id, "The Costly Tome", 10, refs.Book(id).Entries); True(refs.Book(id).Shareable, "kept"); True(refs.Shared(key) is not null, "still drawn");
+    refs.SaveEntry(id, refs.Entry(id, "e-1") with { Areas = [new(3, .2, .2, .3, .3)] }); True(refs.Shared(key) is null, "the old picture isn't used");
+    Throws<KeyNotFoundException>(() => refs.KeepPicture("0123456789abcdef", 0, new MemoryStream("RIFF1234WEBPVP8 x"u8.ToArray()), default).GetAwaiter().GetResult());
 });
 
 Check("Entries can be found by name or words, corrected, and still linked by an old name", w =>
@@ -665,7 +750,11 @@ Check("Entries can be found by name or words, corrected, and still linked by an 
     Equal(id, Keep("%PDF-1.4 a")); // the same file is the same book
     Equal(0, refs.Books().Count); // not listed until it has been read
     RefArea a = new(3, .1, .1, .4, .2);
-    refs.SaveBook(id, "Tome", 10, 1, [new("", "Lyer", "item", [a], "It sings, and\n\nthe sirens answer."), new("", "Long one", "section", [a], "Much is said of how the sirens answer when called upon in verse.")]);
+    refs.SaveBook(id, "Tome", 10, [new("", "Lyer", "item", [a], "It sings, and\n\nthe sirens answer."), new("", "Long one", "section", [a], "Much is said of how the sirens answer when called upon in verse.")]);
+    // One bad guess doesn't stop a book from being added.
+    var odd = Keep("%PDF-1.4 odd");
+    refs.SaveBook(odd, "Odd", 10, [new("", "Class", "section", [], ""), new("", "Fine", "item", [a], "Words."), new("", "Off the page", "item", [new(3, .9, .1, .4, .2)], "")]);
+    Equal("Fine", string.Join(",", refs.Book(odd).Entries.Select(e => e.Name))); refs.DeleteBook(odd);
     Equal("Lyer,Long one", string.Join(",", refs.Search("SIRENS answer").Select(h => h.Name)));
     Equal(1, refs.Search("sings and the").Count); // across a paragraph break
     Equal(0, refs.Search("...").Count);
@@ -829,16 +918,16 @@ internal sealed class TestWorld : IDisposable
     }
 
     public string Root { get; } = Path.Combine(Path.GetTempPath(), "genesis-" + Guid.NewGuid().ToString("n"));
-    public WorldStore Store { get; }
+    public WorldStore Store { get; private set; }
 
     public void Dispose() => Directory.Delete(Root, true);
 
-    public Publisher Publisher(out string output)
+    public Publisher Publisher(out string output, ISources? sources = null)
     {
         File("player/player.html", "<script src=\"./assets/player.js\"></script>");
         File("player/assets/player.js", "app");
         output = Path.Combine(Root, "publish");
-        return new(Store, Path.Combine(Root, "player"), output);
+        return new(Store, Path.Combine(Root, "player"), output, sources);
     }
 
     public void File(string path, string text)
@@ -854,6 +943,18 @@ internal sealed class TestWorld : IDisposable
     {
         var world = Store.Load();
         return (world, BookBuilder.Build(world, world.Readers.FirstOrDefault(r => r.Id == reader) ?? Reader.Dm));
+    }
+
+    /// <summary>The tiny world, with a book of three entries. Draw stands in for the browser.</summary>
+    public (ReferenceStore Refs, string Book, Action<ReferenceStore.Undrawn> Draw) BookFixture()
+    {
+        Fixture();
+        var refs = new ReferenceStore(Path.Combine(Root, "references"));
+        Store = new WorldStore(Root, refs);
+        var id = refs.KeepFile(new MemoryStream("%PDF-1.7 not really"u8.ToArray()), default).GetAwaiter().GetResult();
+        refs.SaveBook(id, "The Costly Tome", 10, [new("", "Lyre of Testing", "item", [new(3, .1, .1, .4, .2)], "Printed words from the tome."),
+            new("", "Hidden Drum", "item", [new(5, .1, .1, .4, .2)], "Drum words."), new("", "Third Thing", "item", [new(7, .1, .1, .4, .2)], "Third words.")]);
+        return (refs, id, u => { for (var n = 0; n < u.Areas.Count; n++) refs.KeepPicture(u.Key, n, new MemoryStream("RIFF1234WEBPVP8 drawn"u8.ToArray()), default).GetAwaiter().GetResult(); });
     }
 
     /// <summary>Everything this reader is sent, as the browser would receive it.</summary>

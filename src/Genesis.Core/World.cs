@@ -34,6 +34,17 @@ public sealed partial class World
 
     public IReadOnlyList<WorldMap> Maps { get; internal set; } = [];
 
+    /// <summary>Where linked things come from, by plain name. Only has names whose source players may see.</summary>
+    internal IReadOnlyDictionary<string, Source> Sources { get; set; } = new Dictionary<string, Source>();
+    internal Func<string, SharedEntry?> Shared { get; set; } = _ => null;
+
+    /// <summary>Everything linked to in the DM's books whose source players may see, in the whole world or in some of it.</summary>
+    public IEnumerable<string> SourceNames(IReadOnlySet<string>? articles = null) =>
+        (articles is null ? Articles : Articles.Where(a => articles.Contains(a.Id)))
+            .SelectMany(a => a.ShowReference && a.Reference is { } r ? Links.Shown(a.Body).Append(r) : Links.Shown(a.Body))
+            .Concat(articles is null ? _chapters.Values.SelectMany(c => Links.Shown(c.Article.Body)).Concat(Maps.SelectMany(m => m.Pins).SelectMany(p => Links.Shown(p.Note))) : [])
+            .Distinct();
+
     /// <summary>Beats made from the "reveals" lists that scenes used to have: article names, or "Name#part" for one DM-only part.</summary>
     internal IReadOnlyList<Beat> BeatsFromScenes() =>
         [.. Outline.SelectMany(c => c.Nodes).Where(n => !n.IsGroup).Select(n => Find(n.Title)).OfType<Article>().Distinct().Where(a => a.List("reveals").Count > 0)
@@ -41,7 +52,7 @@ public sealed partial class World
                 .Where(p => p.Article is not null).Select(p => new RevealItem(p.Article!.Id, p.Part))]))];
 
     /// <summary>The same articles, read by different groups.</summary>
-    public World With(IReadOnlyList<Reader> groups) => new(Articles, Outline, _chapters, groups, _images, Title) { Beats = Beats, Maps = Maps };
+    public World With(IReadOnlyList<Reader> groups) => new(Articles, Outline, _chapters, groups, _images, Title) { Beats = Beats, Maps = Maps, Sources = Sources, Shared = Shared };
 
     public string Title { get; }
     public IReadOnlyList<Article> Articles { get; }

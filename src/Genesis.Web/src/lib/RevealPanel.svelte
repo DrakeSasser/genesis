@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { api, type Beat, type NamedId, type RevealItem, type RevealPreview, type SiteStatus } from './api'
+  import { drawShared } from './bookfile'
   import Blocks from './Blocks.svelte'
 
   let { title, items, beat, group, groups, site, done, close }: {
@@ -28,6 +29,7 @@
     error = ''
     if (!group || !chosen.length) { preview = undefined; return }
     try {
+      await drawShared()
       const p = await api.revealPreview(group, $state.snapshot(chosen))
       if (mine === asked) preview = p
     } catch (e) { if (mine === asked) { error = (e as Error).message; preview = undefined } }

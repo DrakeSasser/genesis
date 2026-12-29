@@ -7,16 +7,18 @@ public sealed record BookBlock(string Kind, string Text, IReadOnlyList<Fact>? Ro
 public sealed record Fact(string Label, string Value);
 /// <param name="Beats">For the DM: the story beats that happen in this article.</param>
 /// <param name="Reference">For the DM: the entry in their own books that this is.</param>
+/// <param name="ShowReference">For the DM: players can see which book that is.</param>
 /// <param name="Waiting">For the DM: which of the groups in KnownBy only get it at the next publish.</param>
 public sealed record BookItem(string? Id, string Anchor, string Name, int Depth, bool IsGroup, bool RunIn, bool Lead, int Words,
-    IReadOnlyList<string> KnownBy, IReadOnlyList<Fact> Facts, IReadOnlyList<BookBlock> Blocks, IReadOnlyList<NamedId>? Beats = null, IReadOnlyList<string>? Waiting = null, string? Reference = null);
+    IReadOnlyList<string> KnownBy, IReadOnlyList<Fact> Facts, IReadOnlyList<BookBlock> Blocks, IReadOnlyList<NamedId>? Beats = null, IReadOnlyList<string>? Waiting = null, string? Reference = null, bool? ShowReference = null);
 
 /// <summary>One reveal, newest first on the player's page.</summary>
 public sealed record RecentItem(string Anchor, string Name, DateTimeOffset When, IReadOnlyList<BookBlock> Blocks);
 public sealed record BookChapter(string Slug, int Number, string Title, IReadOnlyList<BookBlock> Intro, IReadOnlyList<BookBlock> Outro, IReadOnlyList<BookItem> Items);
 public sealed record NamedId(string Id, string Name);
+/// <param name="Shared">For players: entries from shareable books that something here links to.</param>
 public sealed record Book(string Title, string? Cover, string Reader, IReadOnlyList<NamedId> Readers, IReadOnlyList<BookChapter> Chapters,
-    IReadOnlyList<NamedId> Unplaced, IReadOnlyList<string> Problems, IReadOnlyList<RecentItem> Recent, IReadOnlyList<BookMap> Maps);
+    IReadOnlyList<NamedId> Unplaced, IReadOnlyList<string> Problems, IReadOnlyList<RecentItem> Recent, IReadOnlyList<BookMap> Maps, IReadOnlyList<SharedEntry>? Shared = null);
 
 /// <summary>Assembles small articles into one book for one reader, smoothing the joins on the way.</summary>
 public static partial class BookBuilder
@@ -58,10 +60,11 @@ public static partial class BookBuilder
                 var lead = a.Id == "overview/introduction";
                 var runIn = leaf && !lead && a.Facts.Count == 0 && (a.Type == "term" || a.WordCount < RunInWords)
                     && (blocks.Count == 0 || blocks[0].Kind == "text" && !ListOrHeadingPattern().IsMatch(blocks[0].Text));
+                if (!reader.IsDm && n.Article is { ShowReference: true, Reference: { } from } && Sourced(world, from, "") is { } mark) blocks.Add(new("source", mark));
                 return new BookItem(a.Id, Anchor(a.Id), a.Name, n.Node.Depth, false, runIn, lead, a.WordCount,
                     reader.IsDm ? [.. world.Groups.Where(g => g.Knows(n.Article)).Select(g => g.Name)] : [],
                     [.. a.Facts.Select(f => new Fact(f.Label, SmoothText(f.Value, world, readable, reader)))], blocks, reader.IsDm && world.Beats.Where(b => b.Place == n.Article.Id).Select(b => new NamedId(b.Id, b.Name)).ToList() is { Count: > 0 } beats ? beats : null,
-                    reader.IsDm && world.Groups.Where(g => g.Knows(n.Article) && !g.Live.Knows(n.Article)).Select(g => g.Name).ToList() is { Count: > 0 } waiting ? waiting : null, reader.IsDm ? n.Article.Reference : null);
+                    reader.IsDm && world.Groups.Where(g => g.Knows(n.Article) && !g.Live.Knows(n.Article)).Select(g => g.Name).ToList() is { Count: > 0 } waiting ? waiting : null, reader.IsDm ? n.Article.Reference : null, reader.IsDm && n.Article.ShowReference ? true : null);
             }).ToList();
 
             var showEdges = reader.IsDm || edges.Article.KnownToAll;
@@ -77,10 +80,16 @@ public static partial class BookBuilder
                 Blocks.Split(a.Body, found);
                 problems.AddRange(found.Select(p => $"{a.Name}: {p}"));
             }
-        else problems.AddRange(Leaks(world, readable, chapters, maps));
+        var recent = Recent(world, reader, readable, placed);
+        List<SharedEntry>? shared = null;
+        if (!reader.IsDm)
+        {
+            shared = [.. PlayerTexts(chapters, maps, recent).SelectMany(Links.Marks).Select(m => m.Key).Where(k => k.Length > 0).Distinct().Select(world.Shared).OfType<SharedEntry>()];
+            problems.AddRange(Leaks(world, readable, chapters, maps, shared));
+        }
 
         var unplaced = reader.IsDm ? world.Articles.Where(a => !placed.Contains(a.Id)).Select(a => new NamedId(a.Id, a.Name)).ToList() : [];
-        return new(world.Title, world.Cover(reader), reader.Id, [.. world.Readers.Select(r => new NamedId(r.Id, r.Name))], chapters, unplaced, problems, Recent(world, reader, readable, placed), maps);
+        return new(world.Title, world.Cover(reader), reader.Id, [.. world.Readers.Select(r => new NamedId(r.Id, r.Name))], chapters, unplaced, problems, recent, maps, shared is { Count: > 0 } ? shared : null);
     }
 
     private const int RecentReveals = 5;
@@ -136,15 +145,23 @@ public static partial class BookBuilder
     public static string Anchor(string id) => id.Replace('/', '-');
 
     /// <summary>Names that are spoilers in themselves, found in text this group can read.</summary>
-    private static IEnumerable<string> Leaks(World world, Dictionary<string, ReadableArticle> readable, List<BookChapter> chapters, List<BookMap> maps)
+    private static IEnumerable<string> Leaks(World world, Dictionary<string, ReadableArticle> readable, List<BookChapter> chapters, List<BookMap> maps, List<SharedEntry> shared)
     {
-        var all = string.Join('\n', chapters.SelectMany(c => c.Intro.Concat(c.Outro).Concat(c.Items.SelectMany(i => i.Blocks))).Concat(maps.SelectMany(m => m.Pins).SelectMany(p => p.Note))
-            .SelectMany(b => (b.Rows ?? []).Select(r => $"{r.Label} {r.Value}").Prepend(b.Text)).Concat(maps.SelectMany(m => m.Pins.Select(p => p.Name).Prepend(m.Name))));
+        var all = string.Join('\n', PlayerTexts(chapters, maps, []).Concat(maps.SelectMany(m => m.Pins.Select(p => p.Name).Prepend(m.Name))).Concat(shared.SelectMany(s => new[] { s.Name, s.Text })));
         foreach (var a in world.Articles.Where(a => a.SecretName && !readable.ContainsKey(a.Id)))
             foreach (var name in a.Aliases.Prepend(a.Name))
                 if (Regex.IsMatch(all, $@"(?<!\w){Regex.Escape(name)}(?!\w)", RegexOptions.IgnoreCase))
                     yield return $"This group can see the secret name \"{name}\"";
     }
+
+    /// <summary>All the text in a player's book.</summary>
+    internal static IEnumerable<string> PlayerTexts(IEnumerable<BookChapter> chapters, IEnumerable<BookMap> maps, IEnumerable<RecentItem> recent) =>
+        chapters.SelectMany(c => c.Intro.Concat(c.Outro).Concat(c.Items.SelectMany(i => i.Blocks))).Concat(maps.SelectMany(m => m.Pins).SelectMany(p => p.Note)).Concat(recent.SelectMany(r => r.Blocks))
+            .SelectMany(b => (b.Rows ?? []).Select(r => $"{r.Label} {r.Value}").Prepend(b.Text)).Concat(chapters.SelectMany(c => c.Items).SelectMany(i => i.Facts).Select(f => f.Value));
+
+    /// <summary>Words with the book they come from. Null if there's nothing to say about it.</summary>
+    private static string? Sourced(World world, string name, string words) =>
+        world.Sources.GetValueOrDefault(Links.Plain(name)) is { } s ? Links.Mark(words, s, s.Key is not null && world.Shared(s.Key) is not null) : null;
 
     private static List<BookBlock> Smooth(IReadOnlyList<Block> blocks, World world, Dictionary<string, ReadableArticle> readable, Reader reader, string? id = null)
     {
@@ -187,11 +204,12 @@ public static partial class BookBuilder
             var target = m.Groups[2].Value.Trim();
             var shown = m.Groups[3].Success ? m.Groups[3].Value.Trim() : target;
             var rule = RulePattern().Match(target);
-            if (target.StartsWith("ref:")) // a place in the DM's own books. Players get the words, with nothing to say it was a link
+            if (target.StartsWith("ref:")) // a place in the DM's own books. Players get the words, and the source if the DM lets them see it
             {
-                var entry = target[4..].Trim();
-                if (!m.Groups[3].Success) shown = entry;
-                return the + (reader.IsDm ? $"{{ref: {entry}|{shown}}}" : shown);
+                var link = Links.Read(target[4..], m.Groups[3].Success ? m.Groups[3].Value : null);
+                var from = link.Show ? Sourced(world, link.Name, link.Words) : null;
+                if (!reader.IsDm) return the + (from ?? link.Words);
+                return the + $"{{ref: {link.Name}|{link.Words}|{(from is null ? "" : from.EndsWith("|}") ? "source" : "open")}}}";
             }
             if (rule.Success) return the + (m.Groups[3].Success ? shown : rule.Groups[1].Value.Replace('-', ' '));
             if (the.Length > 0 && shown.StartsWith("The ")) shown = shown[4..]; // "the The Gull and Anchor"

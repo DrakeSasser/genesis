@@ -14,7 +14,11 @@ const markers = (html: string) =>
     .replace(/\{gap: (.*?)\}/g, '<mark>$1</mark>')
     .replace(/\{missing: (.*?)\}/g, '<button type="button" class="missing" data-tip="No article yet. Click to start one">$1</button>')
     .replace(/\{check ([a-zA-Z ]+?)\s*(\d+)\}/g, '<b>DC $2 $1 check</b>')
-    .replace(/\{ref: (.*?)\|(.*?)\}/g, (_, name: string, shown: string) => `<button type="button" class="ref" data-ref="${name.replace(/<[^>]*>/g, '')}" data-tip="Look it up in your books">${shown}</button>`)
+    // For the DM. Then for players: the words, followed by the source or as a way to open it.
+    .replace(/\{ref: (.*?)\|(.*?)\|(\w*)\}/g, (_, name: string, shown: string, theirs: string) => `<button type="button" class="ref" data-ref="${name.replace(/<[^>]*>/g, '')}" data-tip="Look it up in your books. Players ${theirs === 'open' ? 'can open it too' : theirs ? 'see which book it’s in' : 'only see these words'}">${shown}</button>`)
+    .replace(/\{source: (.*?)\|(.*?)\|(\d+)\|(\w*)\}/g, (_, words: string, book: string, page: string, key: string) => key
+      ? `<button type="button" class="ref" data-shared="${key}">${words || `See it in ${book}, PDF p. ${page}`}</button>`
+      : words ? `${words} <small class="src">(${book}, PDF p. ${page})</small>` : `<span class="src">From ${book}, PDF p. ${page}</span>`)
     .replace(/\{dm:?\s*(.*?)\}/gs, '<span class="dm-inline">$1</span>')
 
 export const render = (text: string) => markers(md.render(text))
@@ -34,7 +38,8 @@ const plain = (blocks: Block[]) =>
     .join(' ')
     .replace(/!\[.*?\]\(.*?\)/g, '')
     .replace(/\[([^\]]*)\]\(#.*?\)/g, '$1')
-    .replace(/\{ref: .*?\|(.*?)\}/g, '$1')
+    .replace(/\{ref: .*?\|(.*?)\|\w*\}/g, '$1')
+    .replace(/\{source: (.*?)\|(.*?)\|(\d+)\|(\w*)\}/g, (_, words: string, book: string, page: string, key: string) => (key && words ? words : `${words} (${book}, PDF p. ${page})`))
     .replace(/\{\w+:?\s*(.*?)\}/gs, '$1')
     .replace(/[*_#]+/g, '')
     .replace(/\s+/g, ' ')
