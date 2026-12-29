@@ -62,7 +62,7 @@ There are no accounts or roles. The two are separate programs with separate data
 
 ## 3. How it is built
 
-.NET 10 and ASP.NET Core serve a Svelte page. No database and no third-party NuGet packages. The front end is built ahead of time into `src/Genesis.Api/wwwroot` (DM) and `src/Genesis.Api/player` (players), so running the app needs only .NET.
+.NET 10 and ASP.NET Core serve a Svelte page. No database and no third-party NuGet packages. The front end is built ahead of time into `src/Genesis.Api/wwwroot` (DM) and `src/Genesis.Api/player` (players), so running the app needs only .NET. Those folders are not in git. Each build leaves a fingerprint of its source in `wwwroot/built.txt`, and when Genesis starts and finds the source has changed, such as after a pull, it builds again (`FrontEnd.cs`). If that fails, it opens with the pages it has.
 
 Text always moves in this order: **files, then the filter, then assembly, then the page.** Links, search, counts and headings are made from filtered text, so they can't reveal what the filter removed.
 
@@ -93,6 +93,7 @@ Text always moves in this order: **files, then the filter, then assembly, then t
 | File | Job |
 |---|---|
 | `Program.cs` | All the endpoints, under `/api` |
+| `FrontEnd.cs` | Rebuilds the pages at startup when their source has changed |
 | `LiveSite.cs` | Uploads the player site in the background, with retries. Makes the comment database and adds the comment service |
 | `CommentLink.cs` | Talks to the comment service, and checks what the DM sends |
 

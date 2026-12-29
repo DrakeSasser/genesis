@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.Extensions.FileProviders;
 
 var builder = WebApplication.CreateBuilder(args);
+FrontEnd.Refresh(builder.Environment.ContentRootPath);
 var worldPath = Path.GetFullPath(builder.Configuration["Genesis:WorldPath"] ?? "../../world", builder.Environment.ContentRootPath);
 var samplePath = Path.GetFullPath("../../sample-world", builder.Environment.ContentRootPath);
 if (!Directory.Exists(worldPath) && Directory.Exists(samplePath)) CopyFolder(samplePath, worldPath); // a fresh clone has no world yet
@@ -39,7 +40,11 @@ app.UseDefaultFiles();
 var types = new FileExtensionContentTypeProvider();
 types.Mappings[".mjs"] = "text/javascript";
 foreach (var e in new[] { ".pfb", ".icc" }) types.Mappings[e] = "application/octet-stream"; // the PDF reader's fonts and colors
-app.UseStaticFiles(new StaticFileOptions { ContentTypeProvider = types });
+app.UseStaticFiles(new StaticFileOptions
+{
+    ContentTypeProvider = types,
+    OnPrepareResponse = c => c.Context.Response.Headers.CacheControl = "no-cache", // so a rebuilt page shows up at once
+});
 
 var api = app.MapGroup("/api");
 

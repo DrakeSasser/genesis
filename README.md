@@ -10,8 +10,8 @@ Needs the .NET 10 SDK. Node 22.12 or newer is only needed the first time after a
 
 | Command | What it does |
 |---|---|
-| `start.cmd` | Builds what is missing, then runs the app |
-| `build-web.cmd` | Rebuilds the front end after changing it |
+| `start.cmd` | Builds the front end if it is missing or changed, then runs the app |
+| `build-web.cmd` | Rebuilds the front end. `start.cmd` does this for you, also after a `git pull` |
 | `connect-cloudflare.cmd` | Turns on live updates for players. Run once |
 | `test.cmd` | Runs the checks on the sample world, and looks for names from your world in the code |
 
@@ -70,7 +70,7 @@ git add .
 git commit -m "My world"
 ```
 
-Then create a private repository on GitHub and push to it. The two repos don't know about each other. On another computer, clone the app, then clone your world into a folder named `world` inside it.
+Then create a private repository on GitHub and push to it. The two repos don't know about each other. On another computer, clone the app, then clone your world into a folder named `world` inside it. Books in `references` are in neither repo, so add those again on each computer.
 
 ## Who can see an article
 

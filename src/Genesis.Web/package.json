@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build && vite build --config vite.player.config.js && vite build --config vite.worker.config.js",
+    "build": "vite build && vite build --config vite.player.config.js && vite build --config vite.worker.config.js && node stamp.js",
     "check": "svelte-check --tsconfig ./tsconfig.json"
   },
   "devDependencies": {
