@@ -22,6 +22,8 @@ The Count has come to the window every night, and she has started to answer him.
     ['[[Madam Eva|the fortune-teller]]', 'The same link, with different words showing'],
     ['[[ref:Tarokka Deck]]', 'A link to something in your own books. Players see the name and which book it is in'],
     ['[[ref:Tarokka Deck|the cards]]', 'The same, with your own words. Players only see the words'],
+    ['[[rule:Frightened]]', 'A link to the built-in rules. Players can open it. Also works for spells, creatures, items and the rest'],
+    ['[[monster:Zombie|the thing in the crypt]]', 'The same, with your own words. Players only see the words'],
     [':::dm … :::', 'A DM-only part. Can be revealed on its own later. Put one secret in each'],
     ['{dm: … }', 'A DM-only note inside a sentence. Players never get it'],
     [':::hook … :::', 'Something that might happen. Players never get it'],
@@ -38,8 +40,8 @@ The Count has come to the window every night, and she has started to answer him.
   <div class="wide-table"><table>
     <thead><tr><th scope="col">Where</th><th scope="col">What it's for</th><th scope="col">What you'll find</th></tr></thead>
     <tbody>
-      <tr><th scope="row">Build</th><td>Writing your world</td><td>New articles, the outline, maps, story beats, your books, to-dos, and <b>Edit</b> on every article</td></tr>
-      <tr><th scope="row">Play</th><td>Running a session, and looking after your groups</td><td>Maps, marking story beats, your books, comments, the player view, publishing, and <b>Reveal</b> on every article</td></tr>
+      <tr><th scope="row">Build</th><td>Writing your world</td><td>New articles, the base or one group's version, the outline, maps, story beats, your books, to-dos, and <b>Edit</b> on every article</td></tr>
+      <tr><th scope="row">Play</th><td>Running a session, and looking after your groups</td><td>The group's page, maps, marking story beats, your books, comments, the player view, publishing, and <b>Reveal</b> on every article</td></tr>
       <tr><th scope="row"><span class="inline-icon"><Icon name="gear" /></span> Settings</th><td>Things you rarely change</td><td>Display, groups and their links, the player site, and this page</td></tr>
     </tbody>
   </table></div>
@@ -93,11 +95,45 @@ The Count has come to the window every night, and she has started to answer him.
   <p><b>If a name alone is a spoiler,</b> add <code>secret_name: true</code> at the top of that article's file. Genesis then refuses to send anything that mentions it.</p>
 </section>
 
+<section id="help-versions">
+  <h2>When a group goes its own way</h2>
+  <p>Your world as you wrote it is <b>the base</b>. Every group starts from it, and it stays ready for the next one. When something changes for one group, change it for them alone.</p>
+  <p>Say the Tuesday group talked Ismark into traveling with them:</p>
+  <ol>
+    <li>In <b>Play</b>, with Tuesday at the top, choose the pencil on his article and write what's different.</li>
+    <li><b>Save</b> keeps it for your next publish. <b>Save and send now</b> puts that one article on their page straight away.</li>
+    <li>Your other groups still have the Ismark who never leaves the village. So does the base.</li>
+  </ol>
+  <p>To write something only they have, such as a toymaker they befriended, choose <b>+</b> in Play. <b>Leave out</b>, in the editor, takes an article out of their story.</p>
+  <p><b>If you edit the base later,</b> every group gets it, except for the paragraphs they have their own version of:</p>
+  <div class="wide-table"><table>
+    <thead><tr><th scope="col">You change this in the base</th><th scope="col">Tuesday gets</th></tr></thead>
+    <tbody>
+      <tr><td>A paragraph they never touched</td><td>Your edit</td></tr>
+      <tr><td>A paragraph they have their own version of</td><td>Theirs, until you decide</td></tr>
+      <tr><td>You make something DM-only that theirs still says</td><td>It's hidden from them too, until you decide</td></tr>
+      <tr><td>You delete the article</td><td>They keep theirs, unless you untick them</td></tr>
+    </tbody>
+  </table></div>
+  <p>To change more for one group, choose it in the list at the top of <b>Build</b>. The outline, chapter intros, story beats and maps are then theirs to change too, and a bar reminds you whose version you're in.</p>
+  <p><b>Leave out</b> takes something out of their story, and you can bring it back. In the base the same button is <b>Delete</b>. It asks which groups get to keep it.</p>
+</section>
+
+<section id="help-group">
+  <h2>The group page</h2>
+  <p>Open <b>Group page</b> in Play before a session. It shows where they are in the story and on your maps, what they've done by date, and:</p>
+  <ul>
+    <li><b>Your notes.</b> Choose <b>New session</b> and write what happened, such as "They promised [[Madam Eva]] they'd come back". Links work, and players never see any of it.</li>
+    <li><b>What's different for them.</b> Everything you changed only for this group, next to the base. Anything there can go <b>Back to base</b>, or <b>Move to base</b> if you want it for everyone.</li>
+  </ul>
+  <p>A number on the button means you and the base changed the same thing, so something needs a decision. It can wait: you can play and publish without deciding.</p>
+</section>
+
 <section id="help-beats">
   <h2>Story beats</h2>
   <p>A beat is a moment when the party learns something, such as "They find the burgomaster's body". Plan them in <b>Build</b>, where you list what each one reveals.</p>
   <p>In <b>Play</b>, the same page shows how far the group you're with has got. When they reach a beat, choose <b>Mark reached</b>, untick anything they missed, and send the rest together.</p>
-  <p>Beats are shared, but each group's progress is its own. They can happen in any order.</p>
+  <p>Every group starts with the same beats, and each has its own progress. They can happen in any order. To plan different beats for one group, choose it at the top of <b>Build</b> first.</p>
 </section>
 
 <section id="help-map-dm">
@@ -106,15 +142,31 @@ The Count has come to the window every night, and she has started to answer him.
   <p>Then choose <b>Add pin</b> and click the spot. A pin can have a note, a size, a color and a linked article. If its name matches an article, Genesis links them for you. Notes work like articles, so <code>{'{dm: … }'}</code> and links both work.</p>
   <ul>
     <li><b>Maps and pins start hidden.</b> A pin with a dashed edge is hidden from players.</li>
-    <li><b>A pin can be about one group,</b> such as "They burned this mill down". No other group ever gets it.</li>
+    <li><b>A pin can be for one group,</b> such as "They burned this mill down". Add or edit it in Play, and no other group ever gets it.</li>
     <li><b>In Play,</b> reveal the map, reveal pins as they find things, and place the group's star. Moving the star shows on their page straight away. New and edited pins wait until you reveal or publish them.</li>
   </ul>
   <p><b>Anything drawn into the picture is shown with it.</b> Use a version without your secrets, and add those as pins.</p>
 </section>
 
+<section id="help-rules">
+  <h2>The built-in rules</h2>
+  <p>The free 2024 and 2014 D&D rules are built in: conditions, spells, classes, species, feats, equipment, magic items, creatures and the general rules. Open <b>References</b>, then <b>Rules</b>. The search box at the top finds them by name too, and <b>Search all the rules</b> at the end of its list looks in their text.</p>
+  <ul>
+    <li><b>2024 comes first.</b> If something is in both editions, its card has <b>2014</b> and <b>Compare</b>, which shows them next to each other.</li>
+    <li><b>To link to one,</b> choose <b>Rules link</b> while editing and start typing, or choose <b>Copy link</b> on its card. Write <code>[[rule:Exhaustion@2014]]</code> for the older version.</li>
+    <li><b>It isn't everything.</b> Only part of the published books is free. The Count himself isn't in it, but a vampire is. For the rest, add your own books.</li>
+  </ul>
+  <p><b>What players see:</b></p>
+  <ul>
+    <li>They have a <b>Rules</b> button of their own, with everything except creatures and magic items. To add those, use <b>Settings</b>, then <b>Player site</b>.</li>
+    <li><b>A plain link</b> opens for them. A link to a creature or magic item doesn't, until you tick its box under the text. So “A {'[[monster:Dire Wolf]]'} howls” is safe to write.</li>
+    <li><b>A link with your own words</b> shows only those words, until you tick its box.</li>
+  </ul>
+</section>
+
 <section id="help-refs">
   <h2>Looking things up in your books</h2>
-  <p>In <b>Build</b>, open <b>References</b> and add a PDF of a book you own. Genesis finds the creatures, items, tables and sections in it. After that, the search box at the top finds them too, in Build and in Play.</p>
+  <p>In <b>Build</b>, open <b>References</b>, choose <b>Your books</b>, and add a PDF of a book you own. Genesis finds the creatures, items, tables and sections in it. After that, the search box at the top finds them too, in Build and in Play.</p>
   <p>Say your copy of the adventure has a Tarokka Deck in it, and you have an article about the one Madam Eva uses:</p>
   <ul>
     <li><b>To say they're the same thing,</b> edit the article and choose the book's entry under <b>In your books</b>. You'll see it at the end of the article.</li>

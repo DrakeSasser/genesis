@@ -24,7 +24,15 @@ public sealed partial class WorldStore
     });
 
     public void RenameGroup(string id, string name) => EditGroups(groups => { Group(groups, id)["name"] = CheckGroupName(groups, name, id); return id; });
-    public void DeleteGroup(string id) => EditGroups(groups => { groups.Remove(Group(groups, id)); return id; });
+    /// <summary>Deletes a group with everything that was only its own, so a later group with the same name starts from the base.</summary>
+    public void DeleteGroup(string id)
+    {
+        lock (_lock)
+        {
+            EditGroups(groups => { groups.Remove(Group(groups, id)); return id; });
+            DeleteVersions(id);
+        }
+    }
 
     /// <summary>Replaces a group's link. The old one stops working the next time the site is sent.</summary>
     public void ReplaceLink(string id) => EditGroups(groups => { Group(groups, id)["link"] = Publisher.NewLink(); return id; });
@@ -71,6 +79,15 @@ public sealed partial class WorldStore
         return true;
     });
 
+    /// <summary>The same for one article and one group.</summary>
+    internal void ReleasePending(string group, string article) => EditGroups(groups =>
+    {
+        var g = Group(groups, group);
+        if (List(g, "pending").Any(v => v?.ToString() == article)) AddTo(g, "articles", article);
+        Drop(g, "pending", v => v == article);
+        return true;
+    });
+
     /// <summary>Takes a reveal back. Taking back an article takes back its parts as well.</summary>
     public void Forget(string groupId, RevealItem item) => EditGroups(groups => { Forget(Group(groups, groupId), item); return groupId; });
 
@@ -84,19 +101,27 @@ public sealed partial class WorldStore
     }
 
     /// <summary>The same items with every part named, giving ids to DM-only blocks that have none.</summary>
-    public List<RevealItem> WithPartIds(IEnumerable<RevealItem> items)
+    /// <param name="group">Whose version of the articles to look in. Null for the base.</param>
+    public List<RevealItem> WithPartIds(IEnumerable<RevealItem> items, string? group = null)
     {
         lock (_lock)
         {
             var result = new List<RevealItem>();
-            foreach (var i in items)
+            var all = items.ToList();
+            foreach (var i in all)
             {
-                var a = Load().ById(i.Article) ?? throw new KeyNotFoundException(i.Article);
+                var world = Load();
+                var theirs = group is null ? world : world.For(GroupIn(world, group));
+                // A story beat is shared, so it can name something this group's story doesn't have. The rest of it still counts.
+                if (theirs != world && all.Count > 1 && !HasPart(theirs, i) && HasPart(world, i)) continue;
+                var a = theirs.ById(i.Article) ?? throw (theirs == world || world.ById(i.Article) is null ? new KeyNotFoundException(i.Article) : new InvalidEditException($"{world.ById(i.Article)!.Name} isn't in this group's story. Bring it back first."));
                 if (i.Part is null && i.Index is null) { result.Add(new(i.Article)); continue; }
                 if (i.Part is null)
                 {
                     var body = Blocks.AddMissingIds(a.Body);
-                    if (body != a.Body) { a.Body = body; Write(PathOf(a.Id), a.Serialize()); }
+                    if (body != a.Body && theirs.Merges.ContainsKey(a.Id)) SaveVersion(group!, a.Id, a.Name, a.Type, GroupIn(world, group!).Knows(a), body, VersionOf(world, group!, a.Id));
+                    else if (body != a.Body) { a = world.ById(a.Id)!; a.Body = Blocks.AddMissingIds(a.Body); Write(PathOf(a.Id), a.Serialize()); }
+                    a = Load() is var fresh && group is not null ? fresh.For(GroupIn(fresh, group)).ById(a.Id)! : fresh.ById(a.Id)!;
                 }
                 var parts = Blocks.Split(a.Body).Where(b => b.Kind == BlockKind.Dm).ToList();
                 var part = i.Part is null ? parts.ElementAtOrDefault(i.Index!.Value)?.PartId : parts.FirstOrDefault(b => b.PartId == i.Part)?.PartId;
@@ -105,6 +130,8 @@ public sealed partial class WorldStore
             return [.. result.Distinct()];
         }
     }
+
+    private static bool HasPart(World world, RevealItem i) => world.ById(i.Article) is { } a && (i.Part is null || Blocks.Split(a.Body).Any(b => b.Kind == BlockKind.Dm && b.PartId == i.Part));
 
     private T EditGroups<T>(Func<JsonArray, T> edit)
     {

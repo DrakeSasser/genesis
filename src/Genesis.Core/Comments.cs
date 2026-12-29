@@ -47,7 +47,7 @@ public static partial class Comments
 
     /// <summary>Names marked as secret that this text would give away to a group.</summary>
     public static IReadOnlyList<string> Leaks(World world, IEnumerable<Reader> groups, string text) =>
-        [.. world.Articles.Where(a => a.SecretName && groups.Any(g => !g.Knows(a))).SelectMany(a => a.Aliases.Prepend(a.Name))
+        [.. groups.SelectMany(g => world.For(g).Articles.Where(a => a.SecretName && !g.Knows(a))).SelectMany(a => a.Aliases.Prepend(a.Name))
             .Where(n => Regex.IsMatch(text, $@"(?<!\w){Regex.Escape(n)}(?!\w)", RegexOptions.IgnoreCase)).Distinct()];
 
     /// <summary>For the DM's page. The page itself finds the words, and says if they have changed.</summary>
@@ -58,7 +58,7 @@ public static partial class Comments
         string? NameOf(string? key) => key is null ? null : groups.TryGetValue(key, out var g) ? g.Name : "A deleted group";
         return [.. file.Threads.Select(t =>
         {
-            var article = world.ById(t.Article);
+            var article = world.Anywhere(t.Article);
             return new ThreadView(t.Id, BookBuilder.Anchor(t.Article), article?.Name ?? "A deleted article", t.Quote, t.Nth, article is null, t.Audience, NameOf(t.Group), t.Resolved is not null, true,
                 t.Group is null && t.Audience == "everyone" ? [.. SeenBy(live, t.Article, t.Quote).Select(g => g.Name)] : null,
                 [.. file.Notes.Where(n => n.Thread == t.Id).OrderBy(n => n.Created).Select(n => new NoteView(n.Id, n.Dm ? "You" : n.Name, n.Dm, n.Dm, n.Text, n.Created, NameOf(n.Group)))]);
@@ -101,7 +101,7 @@ public sealed partial class WorldStore
     {
         var id = Guid.NewGuid().ToString();
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        if (Load().ById(article) is null) throw new KeyNotFoundException(article);
+        if (Load().Anywhere(article) is null) throw new KeyNotFoundException(article);
         EditComments(f => new([.. f.Threads, new(id, null, article, quote, nth, "dm", null, now, true)], [.. f.Notes, new(Guid.NewGuid().ToString(), id, null, true, "DM", CheckComment(text), now)]));
         return id;
     }

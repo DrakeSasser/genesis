@@ -13,7 +13,8 @@ Needs the .NET 10 SDK. Node 22.12 or newer is only needed the first time after a
 | `start.cmd` | Builds the front end if it is missing or changed, then runs the app |
 | `build-web.cmd` | Rebuilds the front end. `start.cmd` does this for you, also after a `git pull` |
 | `connect-cloudflare.cmd` | Turns on live updates for players. Run once |
-| `test.cmd` | Runs the checks on the sample world, and looks for names from your world in the code |
+| `test.cmd` | Runs the core tests on the sample world, and looks for names from your world in the code |
+| `test-browser.cmd` | Runs the browser tests, about ten minutes. Needs Python. Close Genesis first. Add names to run some: `test-browser.cmd dice maps` |
 
 To work on the front end with live reload: run `start.cmd`, then `npm run dev` in `src/Genesis.Web`.
 
@@ -24,13 +25,16 @@ To work on the front end with live reload: run `start.cmd`, then `npm run dev` i
 | `world/` | Your world. Plain files, and the only copy. **Never committed here** |
 | `sample-world/` | A tiny invented world for new clones, examples and tests |
 | `references/` | Your own books (PDFs), and what Genesis found in them. **Never committed anywhere** |
+| `rules/` | The free D&D rules, 2014 and 2024. The same for everyone, so they are committed. See Credits |
 | `publish/` | The player site, remade each time you publish. Never committed here |
 | `src/Genesis.Core` | Reading articles, filtering, assembling the book, saving |
 | `src/Genesis.Api` | The local web server |
 | `src/Genesis.Web` | The book and editor (Svelte) |
-| `tests/` | Checks for the rules that protect secrets and text |
+| `tests/Genesis.Tests/` | Core tests: the rules that protect secrets and text |
+| `tests/browser/` | Browser tests: the pages, used the way a person would. They have an invented world of their own |
+| `.github/workflows/` | Has GitHub run both on every push |
 | `docs/SPEC.md` | The design |
-| `tools/` | The World Anvil converter |
+| `tools/` | The World Anvil converter, and what made `rules/` |
 
 ## The world folder
 
@@ -40,11 +44,13 @@ To work on the front end with live reload: run `start.cmd`, then `npm run dev` i
 | `outline.txt` | The order of the book |
 | `chapters/<chapter>.md` | A chapter's optional intro and outro |
 | `groups.json` | Each player group, the articles it knows and the DM-only parts it has learned |
+| `versions/<group>/` | What is different for one group, and your notes about it. See Group versions |
 | `comments.json` | Your own comments, and a copy of players' |
 | `beats.json` | The story beats, in order |
 | `maps.json`, `maps/` | Maps and their pins, and their pictures |
 | `world.json` | The book's title |
 | `site.json` | The player site's address, and the key to its comments. Keep it private |
+| `rules.json` | Whether players can look up creatures and magic items |
 | `images/` | Pictures. `cover.svg` is for everyone, `cover-dm.svg` for the DM |
 
 If you draw a new cover, use `#f7c843` for the sky, `#2b2838` for the ground and `#fff` for the city, and the Display settings will recolor it.
@@ -94,6 +100,20 @@ The site holds only what each group has learned. DM text is removed before the f
 
 **Without Cloudflare:** Publish still makes the `publish` folder, which you can upload to any web host as plain files.
 
+## Group versions
+
+Your world as written is **the base**, and every group starts from it. When one group's story goes its own way, change it for them alone:
+
+- **In Play,** click the pencil on an article. You're changing it for the group at the table. **Save and send now** puts that one article on their page straight away.
+- **In Build,** you're changing the base. To work on one group's version, choose the group in the list at the top.
+- **Group page** shows where they are, your notes about them, what they've done, and everything that is different for them next to the base. Anything there can go back to the base, or be moved into it.
+
+Edits to the base still reach every group. If you edit a paragraph that a group has its own version of, theirs stays, and the group page shows both so you can choose. You can play and publish without deciding.
+
+**Delete** shows which groups have their own version or already know something, and lets them keep it. While you're on one group it says **Leave out** instead, and you can bring it back.
+
+This works for articles, the outline, chapter intros, story beats, maps and pins. In Play you can change articles, intros and pins. For the rest, choose the group in Build.
+
 ## Maps
 
 **Build > Maps** takes PNG, JPG, WebP, GIF, AVIF, BMP and SVG pictures, MP4 and WebM videos, and Universal VTT files (`.dd2vtt`, `.uvtt`, `.df2vtt`). Any shape works, up to 95 MB. About 4,000 pixels across is a good size.
@@ -132,8 +152,21 @@ Open **Settings > Player site** and choose **Let players comment**. You can turn
 
 After that, anyone can select text and choose **Comment**, or use the speech bubble beside an article's name. Players can write to their group and you, or only to you. Your own "Only you" comments never leave this computer.
 
+## Dice
+
+The gold button in the bottom corner, on the players' page and in Play, opens a small dice tray for anyone short of a die. Nobody else sees the rolls.
+
 ## Not built yet
 
-Built-in rules, the DM's version on a phone, party notes, and the block types in the spec beyond DM only, possible plot and read aloud.
+The DM's version on a phone, and the block types in the spec beyond DM only, possible plot and read aloud.
 
 The app only answers on this computer. It has no login, so don't expose it to a network.
+
+## Credits
+
+`rules/` holds the free D&D rules, under the [Creative Commons Attribution 4.0 International License](https://creativecommons.org/licenses/by/4.0/legalcode). They are split into entries, and otherwise unchanged. The app and the player site show these credits under the rules, which the license requires.
+
+- This work includes material from the System Reference Document 5.2.1 ("SRD 5.2.1") by Wizards of the Coast LLC, available at https://www.dndbeyond.com/srd. The SRD 5.2.1 is licensed under the Creative Commons Attribution 4.0 International License, available at https://creativecommons.org/licenses/by/4.0/legalcode.
+- This work includes material taken from the System Reference Document 5.1 ("SRD 5.1") by Wizards of the Coast LLC and available at https://dnd.wizards.com/resources/systems-reference-document. The SRD 5.1 is licensed under the Creative Commons Attribution 4.0 International License available at https://creativecommons.org/licenses/by/4.0/legalcode.
+
+The text was taken from two Markdown copies, https://github.com/nemo-illusionist/ttrpg_srd_markdown and https://github.com/downfallx/dnd-5e-srd-markdown.

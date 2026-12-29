@@ -15,7 +15,8 @@ public sealed class InvalidEditException(string message) : Exception(message);
 /// </summary>
 /// <param name="sources">What the DM's books can say about where things come from.</param>
 /// <param name="published">True for a published copy, which keeps the sources it was published with.</param>
-public sealed partial class WorldStore(string root, ISources? sources = null, bool published = false)
+/// <param name="live">For a published copy: the world it is of, whose settings it follows.</param>
+public sealed partial class WorldStore(string root, ISources? sources = null, bool published = false, RuleBook? rules = null, string? live = null)
 {
     public static readonly string[] Types =
         ["place", "person", "faction", "species", "term", "plot", "scene", "event", "deity", "item", "monster", "homebrew", "session", "overview"];
@@ -26,6 +27,7 @@ public sealed partial class WorldStore(string root, ISources? sources = null, bo
 
     private string ArticlesDir => Path.Combine(root, "articles");
     private string ChaptersDir => Path.Combine(root, "chapters");
+    private string RulesPath => Path.Combine(live ?? root, "rules.json");
     private string OutlinePath => Path.Combine(root, "outline.txt");
     public string ImagesDir => Path.Combine(root, "images");
 
@@ -48,10 +50,21 @@ public sealed partial class WorldStore(string root, ISources? sources = null, bo
                     { Key = g.Key ?? g.Id, Learned = g.Learned ?? [], Reached = g.Reached ?? [], Markers = g.Markers ?? [], Pending = (g.Pending ?? []).Except(g.Articles).ToHashSet() })], images, ReadTitle());
             world.Beats = ReadBeats(world);
             world.Maps = ReadMaps();
+            world.Versions = ReadVersions();
+            (world.Rules, world.RuleSharing) = (rules, RuleSharing);
             if (sources is not null) world.Shared = sources.Shared;
             world.Sources = published ? ReadSources() : sources?.Find(world.SourceNames()) ?? world.Sources;
             return world;
         }
+    }
+
+    public RuleBook? Rules => rules;
+
+    /// <summary>Which of the free rules players can look up. It applies at once, without publishing.</summary>
+    public RuleSharing RuleSharing
+    {
+        get => File.Exists(RulesPath) ? JsonSerializer.Deserialize<RuleSharing>(File.ReadAllText(RulesPath), Json) ?? new() : new();
+        set { lock (_lock) Write(RulesPath, JsonSerializer.Serialize(value, Json) + "\n"); }
     }
 
     /// <summary>Gives every group its own unguessable link and its key, once.</summary>
@@ -84,6 +97,7 @@ public sealed partial class WorldStore(string root, ISources? sources = null, bo
             var article = world.ById(id) ?? throw new KeyNotFoundException(id);
             CheckVersion(article.Version, version);
             name = CheckName(name, world, article);
+            if (name != article.Name) CheckAgainstVersions(name, world, article);
             CheckType(type);
             var old = article.Name;
             (article.Type, article.KnownToAll, article.Body) = (type, knownToAll, Blocks.AddMissingIds(body));
@@ -101,6 +115,7 @@ public sealed partial class WorldStore(string root, ISources? sources = null, bo
                 if (Directory.Exists(ChaptersDir))
                     foreach (var f in Directory.EnumerateFiles(ChaptersDir, "*.md")) RewriteLinks(Article.Parse(f, File.ReadAllText(f)), f, old, name);
                 Write(OutlinePath, Outline.Rename(ReadOutline().Text, old, name));
+                RenameInVersions(old, name);
                 if (world.Maps.Count > 0) WriteMaps([.. world.Maps.Select(m => m with { Pins = [.. m.Pins.Select(p => p with { Note = RenameLinks(p.Note, old, name) })] })]);
             }
             return Article.Parse(id, File.ReadAllText(PathOf(id)));
@@ -113,11 +128,11 @@ public sealed partial class WorldStore(string root, ISources? sources = null, bo
         {
             var world = Load();
             name = CheckName(name, world, null);
+            CheckAgainstVersions(name, world, null);
             CheckType(type);
             var slug = World.Slug(name);
             if (slug.Length == 0) throw new InvalidEditException("The name needs at least one letter or number.");
-            var id = $"{type}/{slug}";
-            for (var n = 2; File.Exists(PathOf(id)); n++) id = $"{type}/{slug}-{n}";
+            var id = NewArticleId(world, type, slug);
             var article = Article.Create(id, name, type);
             article.KnownToAll = knownToAll;
             Write(PathOf(id), article.Serialize());
@@ -136,7 +151,7 @@ public sealed partial class WorldStore(string root, ISources? sources = null, bo
             var article = world.Chapter(slug).Article;
             CheckVersion(article.Version, version);
             (article.Name, article.KnownToAll) = (title, knownToAll);
-            article.Body = $"# Intro\n\n{Blocks.AddMissingIds(intro.Trim())}\n\n# Outro\n\n{Blocks.AddMissingIds(outro.Trim())}";
+            article.Body = Things.Body(Blocks.AddMissingIds(intro), Blocks.AddMissingIds(outro));
             var path = Path.Combine(ChaptersDir, slug + ".md");
             Write(path, article.Serialize());
             return ReadChapter(path);
@@ -166,16 +181,13 @@ public sealed partial class WorldStore(string root, ISources? sources = null, bo
                     var (from, to) = (Path.Combine(ChaptersDir, a + ".md"), Path.Combine(ChaptersDir, b + ".md"));
                     if (File.Exists(from) && !File.Exists(to) && now.All(c => World.Slug(c.Title) != a)) File.Move(from, to);
                 }
+            if (old.Count == now.Count)
+                foreach (var (a, b) in old.Zip(now).Where(p => p.First.Title != p.Second.Title && now.All(c => c.Title != p.First.Title))) RetitleInVersions(a.Title, b.Title);
             return ReadOutline();
         }
     }
 
-    private static ChapterEdges ReadChapter(string path)
-    {
-        var a = Article.Parse("chapters/" + Path.GetFileNameWithoutExtension(path), File.ReadAllText(path));
-        var parts = OutroPattern().Split(IntroPattern().Replace(a.Body, ""), 2);
-        return new(a, parts[0].Trim(), parts.Length > 1 ? parts[1].Trim() : "");
-    }
+    private static ChapterEdges ReadChapter(string path) => World.Edges(Article.Parse("chapters/" + Path.GetFileNameWithoutExtension(path), File.ReadAllText(path)));
 
     private static void RewriteLinks(Article a, string path, string from, string to)
     {
@@ -185,7 +197,7 @@ public sealed partial class WorldStore(string root, ISources? sources = null, bo
         Write(path, a.Serialize());
     }
 
-    private static string RenameLinks(string body, string from, string to) =>
+    internal static string RenameLinks(string body, string from, string to) =>
         Regex.Replace(body, $@"\[\[{Regex.Escape(from)}(?=\]\]|\|)", _ => "[[" + to);
 
     private static string CheckName(string name, World world, Article? self)
@@ -221,6 +233,4 @@ public sealed partial class WorldStore(string root, ISources? sources = null, bo
     }
 
     [GeneratedRegex("^[a-z0-9]{16,40}$")] private static partial Regex LinkPattern();
-    [GeneratedRegex(@"\A\s*# Intro[ \t]*(?:\n|\z)")] private static partial Regex IntroPattern();
-    [GeneratedRegex(@"^# Outro[ \t]*$", RegexOptions.Multiline)] private static partial Regex OutroPattern();
 }

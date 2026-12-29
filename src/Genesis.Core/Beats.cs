@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 
 namespace Genesis.Core;
 
-/// <summary>A moment in the story when the party learns something. Shared by every group; how far each has got is kept with the group.</summary>
+/// <summary>A moment in the story when the party learns something. How far each group has got is kept with the group.</summary>
 /// <param name="Place">The article it happens in, such as a scene. Null for one that can happen anywhere.</param>
 /// <param name="Note">For the DM only, such as what has to happen first.</param>
 public sealed record Beat(string Id, string Name, string? Place, string? Note, IReadOnlyList<RevealItem> Reveals);
@@ -22,7 +22,8 @@ public sealed record BeatReveal(string Article, string? Part, string Name, strin
 /// <param name="Here">True on the last beat this group reached.</param>
 public sealed record BeatProgress(string Group, DateTimeOffset? When, int Left, bool Here);
 
-public sealed record BeatView(string Id, string Name, NamedId? Place, string? Note, IReadOnlyList<BeatReveal> Reveals, IReadOnlyList<BeatProgress> Progress);
+/// <param name="Version">In a group's version: "changed" or "own", if it isn't the base's. VersionsOf is the groups that changed it, in the base.</param>
+public sealed record BeatView(string Id, string Name, NamedId? Place, string? Note, IReadOnlyList<BeatReveal> Reveals, IReadOnlyList<BeatProgress> Progress, string? Version = null, int? Conflicts = null, IReadOnlyList<string>? VersionsOf = null);
 
 /// <summary>A DM-only part of an article, to choose from.</summary>
 public sealed record PartInfo(string? Part, int Index, string Text);
@@ -37,7 +38,7 @@ public static partial class Beats
             var reveals = b.Reveals.Select(r => Describe(world, r)).ToList();
             var place = b.Place is not null && world.ById(b.Place) is { } a ? new NamedId(a.Id, a.Name) : null;
             return new BeatView(b.Id, b.Name, place, b.Note, reveals, [.. groups.Select(g => new BeatProgress(g.Group.Id,
-                g.Group.Reached.FirstOrDefault(r => r.Beat == b.Id)?.When, reveals.Count(r => !r.Missing && !Knows(world, g.Group, r)), g.Here == b.Id))]);
+                g.Group.Reached.FirstOrDefault(r => r.Beat == b.Id)?.When, reveals.Count(r => !r.Missing && !Describe(world.For(g.Group), new(r.Article, r.Part)).Missing && !Knows(world.For(g.Group), g.Group, r)), g.Here == b.Id))], world.Changed(Things.BeatKey(b.Id)), world.Clashes(Things.BeatKey(b.Id)), world.ChangedBy(Things.BeatKey(b.Id)));
         })];
     }
 
@@ -76,7 +77,7 @@ public static partial class Beats
 /// <summary>Story beats, kept in order in beats.json.</summary>
 public sealed partial class WorldStore
 {
-    private static readonly JsonSerializerOptions BeatJson = new(JsonSerializerDefaults.Web)
+    internal static readonly JsonSerializerOptions BeatJson = new(JsonSerializerDefaults.Web)
         { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
     private string BeatsPath => Path.Combine(root, "beats.json");
 
@@ -104,15 +105,8 @@ public sealed partial class WorldStore
         return id;
     });
 
-    /// <summary>Deletes a beat and the record of who reached it. What groups learned from it stays learned.</summary>
-    public void DeleteBeat(string id)
-    {
-        lock (_lock)
-        {
-            EditBeats(beats => { beats.RemoveAt(At(beats, id)); return id; });
-            if (File.Exists(GroupsPath)) EditGroups(groups => { foreach (var g in groups.OfType<JsonObject>()) DropReached(g, id); return id; });
-        }
-    }
+    /// <summary>Deletes a beat, and the record of who reached it, except for groups that changed it. What groups learned from it stays learned.</summary>
+    public void DeleteBeat(string id) => DeleteItem(Things.BeatKey(id));
 
     /// <summary>Marks a beat as reached. Reaching it again keeps the first date, so filling in a missed reveal doesn't move the group back.</summary>
     public void Reach(string groupId, string beat, DateTimeOffset now) => EditGroups(groups =>
@@ -124,9 +118,9 @@ public sealed partial class WorldStore
 
     public void Unreach(string groupId, string beat) => EditGroups(groups => { DropReached(Group(groups, groupId), beat); return beat; });
 
-    public void CheckBeat(string id)
+    public void CheckBeat(string group, string id)
     {
-        if (Load().Beats.All(b => b.Id != id)) throw new KeyNotFoundException(id);
+        if (Theirs(group).Beats.All(b => b.Id != id)) throw new KeyNotFoundException(id);
     }
 
     private static void DropReached(JsonObject g, string beat)
@@ -135,13 +129,13 @@ public sealed partial class WorldStore
         for (var n = list.Count - 1; n >= 0; n--) if (list[n]?["beat"]?.ToString() == beat) list.RemoveAt(n);
     }
 
-    private Beat Checked(string id, string name, string? place, string? note, IReadOnlyList<RevealItem> reveals)
+    private Beat Checked(string id, string name, string? place, string? note, IReadOnlyList<RevealItem> reveals, string? group = null)
     {
         name = name.Trim();
         if (name.Length is 0 or > 120) throw new InvalidEditException("Give the beat a name of up to 120 characters.");
         place = string.IsNullOrWhiteSpace(place) ? null : place;
-        if (place is not null && Load().ById(place) is null) throw new InvalidEditException("The article it happens in no longer exists.");
-        return new(id, name, place, string.IsNullOrWhiteSpace(note) ? null : note.ReplaceLineEndings("\n").Trim(), WithPartIds(reveals));
+        if (place is not null && (group is null ? Load() : Theirs(group)).ById(place) is null) throw new InvalidEditException("The article it happens in no longer exists.");
+        return new(id, name, place, string.IsNullOrWhiteSpace(note) ? null : note.ReplaceLineEndings("\n").Trim(), WithPartIds(reveals, group));
     }
 
     private static int At(List<Beat> beats, string id) => beats.FindIndex(b => b.Id == id) is var i && i >= 0 ? i : throw new KeyNotFoundException(id);

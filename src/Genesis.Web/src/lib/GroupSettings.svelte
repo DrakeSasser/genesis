@@ -38,7 +38,7 @@
     <p class="link">
       {#if live}<button type="button" class="quiet" onclick={() => copy(`${site!.address}/${g.link}/`)}>Copy link</button>{/if}
       <button type="button" class="quiet" onclick={() => { if (confirm(`Give ${g.name} a new link? Their old one will stop working.`)) run(() => api.newLink(g.id), 'New link made') }}>New link</button>
-      <button type="button" class="quiet" onclick={() => { if (confirm(`Delete ${g.name}, and the record of what they have learned?`)) run(() => api.deleteGroup(g.id), `${g.name} deleted`) }}>Delete</button>
+      <button type="button" class="quiet" onclick={() => { if (confirm(`Delete ${g.name}, the record of what they have learned, and everything you changed only for them?`)) run(() => api.deleteGroup(g.id), `${g.name} deleted`) }}>Delete</button>
     </p>
   </div>
 {:else}{#if players}<p>There are no groups yet. Add the first one here.</p>{/if}{/each}

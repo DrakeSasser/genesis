@@ -3,8 +3,8 @@
   import { api, type Beat, type NamedId, type PartInfo } from './api'
   import PickArticle from './PickArticle.svelte'
 
-  let { beat, dirty = $bindable(), saved, close }: {
-    /** Undefined for a new one. */ beat?: Beat; dirty: boolean; saved: (id?: string) => Promise<void>; close: () => void
+  let { beat, version, dirty = $bindable(), saved, remove, close }: {
+    /** Undefined for a new one. */ beat?: Beat; /** The group whose version this is. */ version?: NamedId; dirty: boolean; saved: (id?: string) => Promise<void>; /** Asks, and then deletes it. */ remove: () => void; close: () => void
   } = $props()
 
   /** One article the party learns about here, and which of its DM-only parts. */
@@ -29,10 +29,10 @@
 
   onMount(async () => {
     try {
-      names = await api.names()
+      names = await api.names(version?.id)
       const ids = [...new Set(beat?.reveals.filter((r) => !r.missing).map((r) => r.article))]
       learns = await Promise.all(ids.map(async (id) => {
-        const parts = await api.parts(id)
+        const parts = await api.parts(id, version?.id)
         const wanted = beat!.reveals.filter((r) => r.article === id && r.part).map((r) => r.part)
         return { id, name: names.find((n) => n.id === id)?.name ?? id, parts, picked: parts.filter((p) => p.part && wanted.includes(p.part)).map((p) => p.index) }
       }))
@@ -41,16 +41,16 @@
   })
 
   async function addArticle(a: NamedId) {
-    try { learns.push({ ...a, parts: await api.parts(a.id), picked: [] }) } catch (e) { error = (e as Error).message }
+    try { learns.push({ ...a, parts: await api.parts(a.id, version?.id), picked: [] }) } catch (e) { error = (e as Error).message }
   }
 
-  async function run(work: () => Promise<{ id: string }>, gone = false) {
+  async function run(work: () => Promise<{ id: string }>) {
     if (busy) return
     busy = true; error = ''
     try {
       const { id } = await work()
       clean = now; dirty = false
-      await saved(gone ? undefined : id)
+      await saved(id)
       close()
     } catch (e) { error = (e as Error).message }
     busy = false
@@ -60,14 +60,14 @@
     const reveals = learns.flatMap((l) => l.picked.length
       ? l.picked.map((i) => { const p = l.parts[i]; return p.part ? { article: l.id, part: p.part } : { article: l.id, index: p.index } })
       : [{ article: l.id }])
-    run(() => (beat ? api.saveBeat(beat.id, { name, note, place: place?.id, reveals }) : api.addBeat({ name, note, place: place?.id, reveals })))
+    run(() => (beat ? api.saveBeat(beat.id, { name, note, place: place?.id, reveals }, version?.id) : api.addBeat({ name, note, place: place?.id, reveals }, version?.id)))
   }
 </script>
 
 <svelte:window onkeydown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); document.querySelector<HTMLFormElement>('.beat')?.requestSubmit() } }} />
 
 <form class="editor beat" aria-label={beat ? beat.name : 'New beat'} onsubmit={save}>
-  <header><h1>{beat ? 'Edit beat' : 'New beat'}</h1><button type="button" class="quiet" onclick={close}>Close</button></header>
+  <header><h1>{beat ? 'Edit beat' : 'New beat'}{#if version}<small>For {version.name} only</small>{/if}</h1><button type="button" class="quiet" onclick={close}>Close</button></header>
   {#if error}<div class="error" role="alert">{error}</div>{/if}
   <div class="scroll">
     <label>What happens<input id="b-name" bind:value={name} maxlength="120" required {@attach focusNew} placeholder="The party earns the captain's trust" /></label>
@@ -101,6 +101,6 @@
   <footer>
     <button class="save" disabled={busy || !name.trim() || (!!beat && !dirty)}>{beat ? 'Save' : 'Add beat'}</button>
     <span role="status">{dirty && beat ? 'Unsaved changes' : ''}</span>
-    {#if beat}<button type="button" class="quiet" onclick={() => { if (confirm(`Delete "${beat.name}"? What groups learned from it stays learned.`)) run(() => api.deleteBeat(beat.id), true) }}>Delete</button>{/if}
+    {#if beat}<button type="button" class="quiet" onclick={remove}>{version ? 'Leave out' : 'Delete'}</button>{/if}
   </footer>
 </form>

@@ -42,6 +42,26 @@
   </ul>
 </section>
 
+<section id="help-rules-players">
+  <h2>Looking up the rules</h2>
+  <p>The <b>Rules</b> button at the top has the free D&D rules: conditions, spells, classes, equipment and more. The search box at the top finds them by name too, and <b>Search all the rules</b> at the end of its list looks in their text.</p>
+  <ul>
+    <li><b>2024</b> and <b>2014</b> are the two versions of the rules. Ask your DM which one you play. If something is in both, <b>Compare</b> shows them together.</li>
+    <li>A rule with a <b>double underline</b> in the book opens here. So do conditions and spells named inside other rules.</li>
+    <li>It's the free part of the rules, so some things from the published books aren't in it.</li>
+  </ul>
+</section>
+
+<section id="help-dice">
+  <h2>Rolling dice</h2>
+  <p>Short a die? The gold button in the bottom corner opens a tray with all of them. <b>Only you see what you roll.</b></p>
+  <ul>
+    <li>It's ready for a d20. For anything else, tap each die as many times as you need it, then <b>Roll</b>. For 8d6, that's eight taps on d6.</li>
+    <li><b>Roll</b> again repeats the same dice. Tapping a die after a roll starts over.</li>
+    <li>Use − and + for a modifier. With one d20 you can choose advantage or disadvantage.</li>
+  </ul>
+</section>
+
 <section id="help-new">
   <h2>When you learn something new</h2>
   <p>Leave the page open while you play. When your DM reveals something, a message appears at the bottom within about half a minute. Tap it to see what's new. You don't need to reload.</p>

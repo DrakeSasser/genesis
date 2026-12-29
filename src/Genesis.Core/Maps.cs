@@ -33,13 +33,14 @@ public sealed record PinEdit(string Name, string Note, double X, double Y, strin
 
 /// <param name="Anchor">The heading of the article it is about, if this reader has it.</param>
 /// <param name="KnownBy">For the DM: ids of the groups that can see it. Waiting is the ones that get it at the next publish.</param>
+/// <param name="Version">For the DM, in a group's version: "changed" or "own", if it isn't the base's. VersionsOf is the groups that changed it, in the base.</param>
 public sealed record BookPin(string Id, string Name, double X, double Y, string Size, string Color, IReadOnlyList<BookBlock> Note, string? Anchor, string? AnchorName,
-    PinEdit? Edit = null, IReadOnlyList<string>? KnownBy = null, IReadOnlyList<string>? Waiting = null);
+    PinEdit? Edit = null, IReadOnlyList<string>? KnownBy = null, IReadOnlyList<string>? Waiting = null, string? Version = null, int? Conflicts = null, IReadOnlyList<string>? VersionsOf = null);
 
 public sealed record BookMarker(string Group, string Name, double X, double Y);
 
 public sealed record BookMap(string Id, string Name, string File, string? Still, int Width, int Height, IReadOnlyList<BookPin> Pins, IReadOnlyList<BookMarker> Markers,
-    bool KnownToAll = false, IReadOnlyList<string>? KnownBy = null, IReadOnlyList<string>? Waiting = null, MapPicture? Picture = null);
+    bool KnownToAll = false, IReadOnlyList<string>? KnownBy = null, IReadOnlyList<string>? Waiting = null, MapPicture? Picture = null, string? Version = null, int? Conflicts = null, IReadOnlyList<string>? VersionsOf = null);
 
 public static partial class Maps
 {
@@ -130,12 +131,7 @@ public sealed partial class WorldStore
 
     public void DeleteMap(string id)
     {
-        lock (_lock)
-        {
-            var map = ReadMaps().FirstOrDefault(m => m.Id == id) ?? throw new KeyNotFoundException(id);
-            EditMaps(maps => maps.RemoveAll(m => m.Id == id));
-            ForgetEverywhere([map.Key, .. map.Pins.Select(p => p.Key)], id);
-        }
+        DeleteItem("map/" + id);
     }
 
     public string AddPin(string mapId, PinEdit pin) => EditMaps(maps =>
@@ -156,23 +152,20 @@ public sealed partial class WorldStore
                 return old;
             });
             // Given to another group, it starts again as the DM's alone.
-            if (before.Group != pin.Group && pin.Group is not null) ForgetEverywhere([before.Key], null);
+            if (before.Group != pin.Group && pin.Group is not null) ForgetEverywhere([before.Key]);
         }
     }
 
     public void DeletePin(string mapId, string id)
     {
-        lock (_lock)
-        {
-            EditMaps(maps => Change(maps, mapId, m => m with { Pins = [.. m.Pins.Where(p => p.Id != id)] }));
-            ForgetEverywhere(["pin/" + id], null);
-        }
+        if (ReadMaps().FirstOrDefault(m => m.Id == mapId)?.Pins.Any(p => p.Id == id) != true) throw new KeyNotFoundException(id);
+        DeleteItem("pin/" + id);
     }
 
     /// <summary>Moves a group's marker, or takes it off the map. This is where the group is now, so it doesn't wait for a publish.</summary>
     public void SetMarker(string mapId, string groupId, Spot? at)
     {
-        if (ReadMaps().All(m => m.Id != mapId)) throw new KeyNotFoundException(mapId);
+        if (Theirs(groupId).Maps.All(m => m.Id != mapId)) throw new KeyNotFoundException(mapId);
         EditGroups(groups =>
         {
             var g = Group(groups, groupId);
@@ -195,15 +188,11 @@ public sealed partial class WorldStore
         AddSources(world, (pin is null ? live.Pins : [pin]).SelectMany(p => Links.Shown(p.Note)));
     }
 
-    private void ForgetEverywhere(IReadOnlyList<string> keys, string? map)
+    private void ForgetEverywhere(IReadOnlyList<string> keys)
     {
         if (File.Exists(GroupsPath)) EditGroups(groups =>
         {
-            foreach (var g in groups.OfType<JsonObject>())
-            {
-                foreach (var k in keys) Forget(g, new(k));
-                if (map is not null) (g["markers"] as JsonObject)?.Remove(map);
-            }
+            foreach (var g in groups.OfType<JsonObject>()) foreach (var k in keys) Forget(g, new(k));
             return true;
         });
     }
@@ -224,7 +213,8 @@ public sealed partial class WorldStore
     private void Tidy(IReadOnlyList<WorldMap> maps)
     {
         if (!Directory.Exists(MapsDir)) return;
-        var used = maps.Concat(Snapshot.ReadMaps()).SelectMany(m => new[] { m.Picture.File, m.Picture.Copy, m.Picture.Still }).ToHashSet();
+        var own = ReadVersions().Values.Concat(Snapshot.ReadVersions().Values).SelectMany(v => v.Extras.Values).SelectMany(o => new[] { o.Theirs, o.Start }).OfType<Article>().Select(a => Things.Kind(a.Id) == "map" ? Things.ToMap(a, []) : null).OfType<WorldMap>();
+        var used = maps.Concat(Snapshot.ReadMaps()).Concat(own).SelectMany(m => new[] { m.Picture.File, m.Picture.Copy, m.Picture.Still }).ToHashSet();
         foreach (var f in Directory.EnumerateFiles(MapsDir))
             if (!used.Contains(Path.GetFileName(f)) && File.GetLastWriteTimeUtc(f) < DateTime.UtcNow.AddDays(-1) && (Maps.IsFile(Path.GetFileName(f)) || f.EndsWith(".tmp"))) File.Delete(f);
     }
@@ -259,9 +249,9 @@ public sealed partial class WorldStore
         return p;
     }
 
-    private MapPin CheckPin(string id, PinEdit p)
+    private MapPin CheckPin(string id, PinEdit p, World? theirs = null)
     {
-        var world = Load();
+        var world = theirs ?? Load();
         var article = string.IsNullOrWhiteSpace(p.Article) ? null : world.ById(p.Article) ?? throw new InvalidEditException("The article it links to no longer exists.");
         var name = p.Name.Trim() is { Length: > 0 } n ? n : article?.Name ?? "";
         if (name.Length is 0 or > 120) throw new InvalidEditException("Give the pin a name of up to 120 characters.");

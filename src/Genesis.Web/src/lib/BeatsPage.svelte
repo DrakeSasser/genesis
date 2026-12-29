@@ -3,10 +3,12 @@
   import { api, type Beat, type BeatProgress, type Mode, type NamedId } from './api'
   import Icon from './Icon.svelte'
   import { tip } from './tip'
+  import VersionChip from './VersionChip.svelte'
 
-  let { beats, mode, groups, group, reach, edit, add, go, changed }: {
+  let { beats, mode, groups, group, version, changes, showVersion, reach, edit, add, go, changed }: {
     beats: Beat[]; /** Build is for planning beats. Play is for reaching them, and shows only the group at the table. */ mode: Mode
     groups: NamedId[]; /** The group at the table. */ group?: NamedId
+    /** The group whose version this is, in Build. */ version?: NamedId; /** Shows a beat next to the base's. */ changes: (id: string) => void; showVersion: (group: string) => void
     /** Offer a beat's reveals to that group. */ reach: (b: Beat) => void
     edit: (b: Beat) => void; add: () => void; go: (article: string) => void; changed: () => Promise<void>
   } = $props()
@@ -15,7 +17,7 @@
   let said = $state('')
   const day = (when: string) => new Date(when).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
   const at = (b: Beat) => b.progress.find((p) => p.group === group?.id)
-  const reachedBy = (b: Beat) => groups.filter((g) => b.progress.some((p) => p.group === g.id && p.when)).map((g) => g.name)
+  const reachedBy = (b: Beat) => (version ? [version] : groups).filter((g) => b.progress.some((p) => p.group === g.id && p.when)).map((g) => g.name)
   const done = (b: Beat) => (mode === 'play' ? !!at(b)?.when : groups.length > 0 && b.progress.every((p) => p.when))
   const things = (n: number) => `${n} ${n === 1 ? 'thing' : 'things'}`
 
@@ -29,7 +31,7 @@
   }
   async function move(b: Beat, by: number) {
     const to = beats.indexOf(b) + by
-    await run(() => api.moveBeat(b.id, to), `${b.name} is now number ${to + 1}`)
+    await run(() => api.moveBeat(b.id, to, version?.id), `${b.name} is now number ${to + 1}`)
     await tick()
     // Moving a card drops the keyboard's place, so put it back on the same button, or its neighbour at either end.
     const card = document.getElementById(b.id)
@@ -57,7 +59,7 @@
   <h1>Story beats</h1>
   {#if mode === 'build'}<button type="button" class="save" onclick={add} {@attach tip('Plan a moment when the party learns something')}>New beat</button>{/if}
 </header>
-{#if mode === 'build'}<p class="help">The moments when the party learns something, in the order you expect them. Plan them here, then use them in <b>Play</b>.</p>
+{#if mode === 'build'}<p class="help">The moments when the party learns something, in the order you expect them. {#if version}These are {version.name}'s. What you don't change here follows the base.{:else}Plan them here, then use them in <b>Play</b>.{/if}</p>
 {:else if group}<p class="help">How far <b>{group.name}</b> have got. Beats can happen in any order. When they reach one, you choose what to reveal.</p>
 {:else}<p class="help">Add a group in <b>Settings</b> to track how far they have got.</p>{/if}
 {#if error}<div class="error" role="alert">{error}</div>{/if}
@@ -77,6 +79,7 @@
           <button type="button" class="quiet" aria-label="Edit {b.name}" onclick={() => edit(b)}>Edit</button>
         </div>{/if}
       </div>
+      {#if b.version || b.versionsOf?.length}<div class="beats-here"><VersionChip of={b} changes={() => changes('beat/' + b.id)} version={mode === 'build' ? showVersion : undefined} /></div>{/if}
       {#if b.place}<p>Happens in <button type="button" class="text" onclick={() => go(b.place!.id)}>{b.place.name}</button></p>{/if}
       {#if b.note}<p class="note">{b.note}</p>{/if}
       {#if b.reveals.length}

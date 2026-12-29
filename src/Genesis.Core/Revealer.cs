@@ -57,6 +57,29 @@ public sealed partial class Revealer(WorldStore store, Publisher publisher)
         }
     }
 
+    /// <summary>Sends one group its own version of one article now, instead of at the next publish. Nothing changes for anyone else.</summary>
+    public bool SendVersion(string groupId, string article)
+    {
+        lock (_lock)
+        {
+            if (!store.HasSnapshot) return false;
+            var draft = store.DraftSnapshot([article], groupId, onlyTheirs: true);
+            // If they were just given it, sending it now includes that.
+            var groups = store.Load().Groups.Select(g => g.Id == groupId && g.Pending.Contains(article) ? g.Live with { Articles = g.Live.Articles.Append(article).ToHashSet() } : g.Live).ToList();
+            var world = store.Copy(draft).Load().With(groups);
+            var group = groups.FirstOrDefault(g => g.Id == groupId) ?? throw new InvalidEditException("That group no longer exists.");
+            if (BookBuilder.Build(world, group).Problems is { Count: > 0 } problems)
+            {
+                Directory.Delete(draft, true);
+                throw new InvalidEditException($"It was saved, but not sent. {string.Join(" ", problems)}");
+            }
+            store.ReleasePending(groupId, article);
+            store.UseSnapshot(draft);
+            publisher.WriteSite();
+            return true;
+        }
+    }
+
     public bool TakeBack(string groupId, RevealItem item)
     {
         lock (_lock)
@@ -102,16 +125,25 @@ public sealed partial class Revealer(WorldStore store, Publisher publisher)
         var live = store.Load();
         live = live.With([.. live.Groups.Select(g => g.Live)]);
         var group = live.Groups.FirstOrDefault(g => g.Id == groupId) ?? throw new InvalidEditException("That group no longer exists.");
-        var map = live.Maps.FirstOrDefault(m => m.Id == mapId) ?? throw new KeyNotFoundException(mapId);
+        var theirs = live.For(group);
+        var map = theirs.Maps.FirstOrDefault(m => m.Id == mapId) ?? throw new KeyNotFoundException(mapId);
         var pin = pinId is null ? null : map.Pins.FirstOrDefault(p => p.Id == pinId) ?? throw new KeyNotFoundException(pinId);
         if (pin?.Group is not null && pin.Group != groupId) throw new InvalidEditException("That pin belongs to another group.");
 
         var before = store.HasSnapshot ? store.Snapshot.Load().With(live.Groups) : live;
-        if (pin is not null && !(before.Maps.FirstOrDefault(m => m.Id == mapId) is { } theirs && Maps.Sees(group, theirs)))
+        var sent = before.For(group).Maps.FirstOrDefault(m => m.Id == mapId);
+        if (pin is not null && !(sent is not null && Maps.Sees(group, sent)))
             return (new(pin.Name, false, [], [], [], [$"{group.Name} can't see this map yet. Show them the map first."]), null);
 
         var draft = store.HasSnapshot ? store.DraftSnapshot([]) : null;
-        if (draft is not null) store.Copy(draft).BringMap(live, map, pin);
+        if (draft is not null)
+        {
+            var copy = store.Copy(draft);
+            if (live.Maps.FirstOrDefault(m => m.Id == mapId) is { } shared) copy.BringMap(live, shared, pin is null ? null : shared.Pins.FirstOrDefault(p => p.Id == pin.Id));
+            // Their own changes to it. The first time they get the map, that is everything they have on it.
+            foreach (var key in pin is not null ? [pin.Key] : sent is not null ? [map.Key] : store.OnMapFor(live, groupId, mapId).Prepend(map.Key)) copy.BringVersion(store, groupId, key);
+            copy.AddSources(live, map.Pins.SelectMany(p => Links.Shown(p.Note)));
+        }
         var later = group with { Articles = group.Articles.Append(pin?.Key ?? map.Key).ToHashSet() };
         var after = (draft is null ? live : store.Copy(draft).Load()).With([.. live.Groups.Select(g => g.Id == groupId ? later : g)]);
 
@@ -124,7 +156,7 @@ public sealed partial class Revealer(WorldStore store, Publisher publisher)
         var seen = (was?.Pins ?? []).Select(Text).ToHashSet();
         var pins = now.Pins.Where(p => !seen.Contains(Text(p))).ToList();
         var words = string.Join('\n', pins.SelectMany(p => p.Note.Select(b => b.Text).Prepend(p.Name)));
-        var names = after.Articles.Where(a => !later.Knows(a) && a.Aliases.Prepend(a.Name).Any(n => Names(words, n, a.SecretName))).Select(a => a.Name).ToList();
+        var names = after.For(later).Articles.Where(a => !later.Knows(a) && a.Aliases.Prepend(a.Name).Any(n => Names(words, n, a.SecretName))).Select(a => a.Name).ToList();
         var others = live.Groups.Where(g => g.Id != groupId && Whole(Theirs(before, g)) != Whole(Theirs(after, g))).Select(g => g.Name).ToList();
         return (new(pin?.Name ?? now.Name, was is null, pins, names, others, book.Problems), draft);
     }
@@ -132,12 +164,12 @@ public sealed partial class Revealer(WorldStore store, Publisher publisher)
     private (RevealPreview Preview, string? Draft) Work(string groupId, IReadOnlyList<RevealItem> asked)
     {
         if (asked.Count == 0) throw new InvalidEditException("Pick at least one thing to reveal.");
-        var items = store.WithPartIds(asked);
+        var items = store.WithPartIds(asked, groupId);
         var live = store.Load();
         live = live.With([.. live.Groups.Select(g => g.Live)]); // what is waiting for a publish isn't known yet
         var group = live.Groups.FirstOrDefault(g => g.Id == groupId) ?? throw new InvalidEditException("That group no longer exists.");
         var ids = items.Select(i => i.Article).Distinct().ToList();
-        var draft = store.HasSnapshot ? store.DraftSnapshot(ids) : null;
+        var draft = store.HasSnapshot ? store.DraftSnapshot(ids, groupId) : null;
 
         var before = draft is null ? live : store.Snapshot.Load().With(live.Groups);
         var later = group with
@@ -152,6 +184,7 @@ public sealed partial class Revealer(WorldStore store, Publisher publisher)
         var others = live.Groups.Where(g => g.Id != groupId)
             .Select(g => new OtherChange(g.Name, [.. Changes(BookBuilder.Build(before, g), BookBuilder.Build(after, g)).Select(s => s.Name)])).Where(o => o.Articles.Count > 0).ToList();
 
+        (live, after) = (live.For(group), after.For(later)); // from here on, only what this group has
         var text = string.Join("\n", shown.SelectMany(s => s.Blocks.SelectMany(b => (b.Rows ?? []).Select(r => r.Value).Prepend(b.Text)).Concat(s.Facts.Select(f => f.Value))));
         var mentions = after.Articles.Where(a => !later.Knows(a) && a.Aliases.Prepend(a.Name).Any(n => Names(text, n, a.SecretName)))
             .Select(a => new Mention(a.Id, a.Name, a.SecretName)).ToList();

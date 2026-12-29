@@ -1,0 +1,46 @@
+[
+  {
+    "id": "just-arrived",
+    "name": "Just arrived",
+    "articles": [
+      "overview/introduction",
+      "place/candlewick",
+      "place/shore-1-the-crowded-harbor-candlewick",
+      "place/the-tallow-market",
+      "place/the-house-of-wardens",
+      "faction/the-table-of-wardens",
+      "place/highgate",
+      "person/osric-vane",
+      "person/maren-holt",
+      "term/the-lanterned",
+      "term/reachers",
+      "term/candlers",
+      "term/the-long-thaw"
+    ],
+    "parts": []
+  },
+  {
+    "id": "second-table",
+    "name": "Second table",
+    "articles": [
+      "overview/introduction",
+      "place/candlewick",
+      "place/shore-1-the-crowded-harbor-candlewick",
+      "place/the-tallow-market",
+      "place/the-house-of-wardens",
+      "faction/the-table-of-wardens",
+      "place/highgate",
+      "person/osric-vane",
+      "person/maren-holt",
+      "term/the-lanterned",
+      "term/reachers",
+      "term/candlers",
+      "term/the-long-thaw"
+    ],
+    "parts": [
+      "person/osric-vane#boat",
+      "person/osric-vane#choir",
+      "person/maren-holt#recipe"
+    ]
+  }
+]

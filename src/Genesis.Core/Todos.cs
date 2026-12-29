@@ -31,7 +31,7 @@ public static partial class Todos
         var seen = new HashSet<string>();
         foreach (var chapter in world.Outline)
         {
-            var slug = World.Slug(chapter.Title);
+            var slug = chapter.Slug;
             var edges = world.Chapter(slug).Article;
             var split = OutroPattern().Match(edges.Body) is { Success: true } o ? o.Index : edges.Body.Length;
             var all = Find(edges, chapter.Title, t => t < split ? ($"intro-{slug}", $"{chapter.Title}, intro") : ($"outro-{slug}", $"{chapter.Title}, outro"));

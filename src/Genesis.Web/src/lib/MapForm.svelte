@@ -5,11 +5,11 @@
   import { openMap, sendMap, type ReadyMap } from './mapfile'
   import Window from './Window.svelte'
 
-  let { map, groups, saved, removed, close }: { /** Undefined for a new one. */ map?: BookMap; groups: NamedId[]; saved: (id: string) => Promise<void>; removed: () => Promise<void>; close: () => void } = $props()
+  let { map, groups, version, saved, remove, close }: { /** Undefined for a new one. */ map?: BookMap; groups: NamedId[]; /** The group whose version this is. */ version?: NamedId; saved: (id: string) => Promise<void>; /** Asks, and then deletes it. */ remove: () => void; close: () => void } = $props()
 
   const had = untrack(() => (map?.knownToAll ? [] : (map?.knownBy ?? [])))
   let name = $state(untrack(() => map?.name ?? ''))
-  let all = $state(untrack(() => map?.knownToAll ?? false))
+  let all = $state(untrack(() => (version ? !!map?.knownBy?.includes(version.id) : (map?.knownToAll ?? false))))
   let shown = $state([...had])
   let ready = $state.raw<ReadyMap>()
   let picture = $state('')
@@ -38,19 +38,14 @@
       const { id } = await api.saveMap(map?.id, {
         name, picture: ready ? await sendMap(ready) : map!.picture!, knownToAll: all,
         show: shown.filter((g) => !had.includes(g)), hide: had.filter((g) => !shown.includes(g)),
-      })
+      }, version?.id)
       await saved(id)
     } catch (x) { error = (x as Error).message; doing = '' }
-  }
-  async function remove() {
-    if (!confirm(`Delete ${map!.name} and its ${map!.pins.length} ${map!.pins.length === 1 ? 'pin' : 'pins'}? This can't be undone.`)) return
-    doing = 'Deleting'
-    try { await api.deleteMap(map!.id); await removed() } catch (x) { error = (x as Error).message; doing = '' }
   }
   const id = $props.id()
 </script>
 
-<Window title={map ? 'Edit map' : 'New map'} kind="mapform" {close}>
+<Window title={(map ? 'Edit map' : 'New map') + (version ? ` for ${version.name}` : '')} kind="mapform" {close}>
   {#if error}<div class="error" role="alert">{error}</div>{/if}
   <form id="{id}-f" onsubmit={save}>
     <label class={{ drop: true, over }} ondragover={(e) => { e.preventDefault(); over = true }} ondragleave={() => (over = false)} ondrop={(e) => { e.preventDefault(); over = false; choose(e.dataTransfer?.files[0]) }}>
@@ -62,12 +57,12 @@
     {#if ready}{#each ready.notes as n (n)}<p class="note">{n}</p>{/each}{/if}
     <div class="fields">
       <label class="wide">Name<input id="{id}-name" bind:value={name} maxlength="120" autocomplete="off" required /></label>
-      <Access bind:all bind:groups={shown} choices={groups} {had} what="map" />
+      <Access bind:all bind:groups={shown} choices={groups} {had} what="map" only={version} />
     </div>
     <p class="help">Anything drawn into the picture is shown with it. If it has secrets on it, use a version without them and add those as pins.</p>
   </form>
   {#snippet footer()}
     <button class="save" form="{id}-f" disabled={!!doing || !(ready || map)}>{doing || (map ? 'Save' : 'Add map')}</button>
-    {#if map}<button type="button" class="quiet" disabled={!!doing} onclick={remove}>Delete map</button>{/if}
+    {#if map}<button type="button" class="quiet" disabled={!!doing} onclick={remove}>{version ? 'Leave out' : 'Delete map'}</button>{/if}
   {/snippet}
 </Window>

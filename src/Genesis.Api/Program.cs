@@ -11,11 +11,13 @@ var worldPath = Path.GetFullPath(builder.Configuration["Genesis:WorldPath"] ?? "
 var samplePath = Path.GetFullPath("../../sample-world", builder.Environment.ContentRootPath);
 if (!Directory.Exists(worldPath) && Directory.Exists(samplePath)) CopyFolder(samplePath, worldPath); // a fresh clone has no world yet
 var refs = new ReferenceStore(Path.GetFullPath(builder.Configuration["Genesis:ReferencesPath"] ?? "../../references", builder.Environment.ContentRootPath));
-var store = new WorldStore(worldPath, refs);
+var rules = new RuleBook(Path.GetFullPath(builder.Configuration["Genesis:RulesPath"] ?? "../../rules", builder.Environment.ContentRootPath));
+var store = new WorldStore(worldPath, refs, rules: rules);
 builder.Services.AddSingleton(store);
 builder.Services.AddSingleton(new Publisher(store, Path.Combine(builder.Environment.ContentRootPath, "player"),
     Path.GetFullPath(builder.Configuration["Genesis:PublishPath"] ?? "../../publish", builder.Environment.ContentRootPath), refs));
 builder.Services.AddSingleton(refs);
+builder.Services.AddSingleton(rules);
 builder.Services.AddSingleton<Revealer>();
 builder.Services.AddSingleton<LiveSite>();
 builder.Services.AddSingleton<CommentLink>();
@@ -48,33 +50,72 @@ app.UseStaticFiles(new StaticFileOptions
 
 var api = app.MapGroup("/api");
 
-api.MapGet("/book", (WorldStore store) => BookBuilder.Build(store.Load(), Reader.Dm));
+// With a group, this and the next few are about that group's version. Without one, they are about the base.
+api.MapGet("/book", (WorldStore store, string? group) => BookBuilder.Build(In(store.Load(), group), Reader.Dm));
 
-api.MapGet("/names", (WorldStore store) => store.Load().Articles.Select(a => new NamedId(a.Id, a.Name)));
+api.MapGet("/names", (WorldStore store, string? group) => In(store.Load(), group).Articles.Select(a => new NamedId(a.Id, a.Name)));
 api.MapGet("/types", () => WorldStore.Types);
 
-api.MapGet("/articles/{**id}", (WorldStore store, string id) =>
-    ArticleDto.From(store.Load(), id));
-api.MapPut("/articles/{**id}", (WorldStore store, string id, ArticleSave a) =>
+api.MapGet("/articles/{**id}", (WorldStore store, string id, string? group) => ArticleDto.From(store.Load(), id, group));
+api.MapPut("/articles/{**id}", (WorldStore store, Revealer r, LiveSite site, string id, string? group, ArticleSave a) =>
 {
+    if (group is not null)
+    {
+        store.SaveVersion(group, id, a.Name, a.Type, a.KnownToAll, a.Body, a.Version, a.Reference, a.ShowReference);
+        var sent = a.Send && r.SendVersion(group, id);
+        if (sent) site.Send();
+        return new { article = ArticleDto.From(store.Load(), id, group), filled = (IReadOnlyList<Replaced>)[], published = sent };
+    }
     var before = store.Load().ById(id)?.Body ?? "";
     var saved = store.SaveArticle(id, a.Name, a.Type, a.KnownToAll, a.Body, a.Version, a.Reference, a.ShowReference);
     if (a.Show.Count + a.Hide.Count > 0) store.SetAccess(id, a.Show, a.Hide);
-    return new { article = ArticleDto.From(store.Load(), id), filled = Todos.Between(before, saved.Body) };
+    return new { article = ArticleDto.From(store.Load(), id), filled = Todos.Between(before, saved.Body), published = false };
 });
-api.MapPost("/articles", (WorldStore store, NewArticle a) =>
+api.MapPost("/articles", (WorldStore store, string? group, NewArticle a) =>
 {
+    if (group is not null)
+    {
+        var own = store.CreateOwn(group, a.Name, a.Type, a.After, a.Chapter, a.KnownToAll);
+        return ArticleDto.From(store.Load(), own, group);
+    }
     var made = store.CreateArticle(a.Name, a.Type, a.After, a.Chapter, a.KnownToAll);
     if (a.Groups.Count > 0) store.SetAccess(made.Id, a.Groups, []);
     return ArticleDto.From(store.Load(), made.Id);
 });
 
-api.MapGet("/chapters/{slug}", (WorldStore store, string slug) => ChapterDto.From(store.Load().Chapter(slug)));
-api.MapPut("/chapters/{slug}", (WorldStore store, string slug, ChapterDto c) =>
+// Deleting from the base. It asks first, because a group may have made the article its own.
+api.MapGet("/deleting/{**id}", (WorldStore store, string id, string? group) => store.Load() is var world && group is null ? new { groups = store.DeleteEffects(id), version = world.Item(id)?.Version, own = false }
+    : new { groups = (IReadOnlyList<DeleteEffect>)[], version = (string?)WorldStore.VersionOf(world, group!, id), own = world.Item(id) is null });
+api.MapPost("/delete", (WorldStore store, DeleteRequest q) => { store.Delete(q.Article, q.Keep, q.Version); return new { done = true }; });
+
+// What each group has that differs from the base.
+api.MapGet("/versions", (WorldStore store) => { var world = store.Load(); return world.Groups.Select(g => WorldStore.Changes(world, g.Id) is var c ? new { g.Id, Changes = c.Count, Conflicts = c.Count(x => x.Conflicts > 0 || x.Kind == "orphan") } : null); });
+api.MapGet("/versions/{group}", (WorldStore store, string group) => WorldStore.Changes(store.Load(), group).Select(c => new
 {
+    c.Id, c.Name, c.BaseName, c.Kind, c.Type, c.Known, c.Conflicts, c.Same, c.Version, c.Where,
+    Parts = c.Parts.Select(p => new { p.Id, p.Label, p.Held, Base = p.Base.Select(ParagraphDto.From), Theirs = p.Theirs.Select(ParagraphDto.From) }),
+}));
+api.MapPost("/versions/{group}/settle", (WorldStore store, string group, VersionStep s) => { store.Settle(group, s.Article, s.Part, s.UseBase, s.Version); return new { done = true }; });
+api.MapPost("/versions/{group}/back", (WorldStore store, string group, VersionStep s) => { store.BackToBase(group, s.Article, s.Version); return new { done = true }; });
+api.MapPost("/versions/{group}/leave-out", (WorldStore store, string group, VersionStep s) => { store.LeaveOut(group, s.Article, s.Version); return new { done = true }; });
+api.MapPost("/versions/{group}/to-base", (WorldStore store, string group, VersionStep s) => { store.MoveToBase(group, s.Article, s.Version); return new { done = true }; });
+api.MapPost("/versions/{group}/keep", (WorldStore store, string group, VersionStep s) => { store.KeepOrphan(group, s.Article); return new { done = true }; });
+
+// One group at a glance, and the DM's notes about it.
+api.MapGet("/groups/{group}/page", (WorldStore store, string group) => store.ViewGroup(group));
+api.MapPut("/groups/{group}/notes", (WorldStore store, string group, NotesEdit n) => { store.SaveNotes(group, n.Text, n.Version); return store.ViewGroup(group); });
+
+api.MapGet("/chapters/{slug}", (WorldStore store, string slug, string? group) => ChapterDto.From(store.Load(), slug, group));
+api.MapPut("/chapters/{slug}", (WorldStore store, string slug, string? group, ChapterDto c) =>
+{
+    if (group is not null)
+    {
+        store.SaveChapterFor(group, slug, c.Intro, c.Outro, c.KnownToAll, c.Version);
+        return new { chapter = ChapterDto.From(store.Load(), slug, group), filled = (IReadOnlyList<Replaced>)[] };
+    }
     var before = store.Load().Chapter(slug).Article.Body;
     var saved = store.SaveChapter(slug, c.Intro, c.Outro, c.KnownToAll, c.Version);
-    return new { chapter = ChapterDto.From(saved), filled = Todos.Between(before, saved.Article.Body) };
+    return new { chapter = ChapterDto.From(store.Load(), slug, null), filled = Todos.Between(before, saved.Article.Body) };
 });
 
 api.MapGet("/todos", (WorldStore store) => Todos.All(store.Load()).Select(t => new
@@ -85,8 +126,8 @@ api.MapGet("/todos", (WorldStore store) => Todos.All(store.Load()).Select(t => n
 api.MapPost("/todos/fill", (WorldStore store, FillRequest q) => store.FillTodos(q.Text, q.With, q.Places));
 api.MapPost("/todos/undo", (WorldStore store, List<FilledFile> files) => { store.UndoFill(files); return new { done = true }; });
 
-api.MapGet("/outline", (WorldStore store) => OutlineDto.From(store.ReadOutline()));
-api.MapPut("/outline", (WorldStore store, OutlineDto o) => OutlineDto.From(store.SaveOutline(o.Text, o.Version)));
+api.MapGet("/outline", (WorldStore store, string? group) => OutlineDto.From(group is null ? store.ReadOutline() : store.ReadOutlineFor(group)));
+api.MapPut("/outline", (WorldStore store, string? group, OutlineDto o) => OutlineDto.From(group is null ? store.SaveOutline(o.Text, o.Version) : store.SaveOutlineFor(group, o.Text, o.Version)));
 
 api.MapGet("/publish", (Publisher p, WorldStore store) => new { folder = p.Output, groups = p.Preview(), published = store.HasSnapshot });
 api.MapPost("/publish", (Publisher p, LiveSite site, Confirm _) =>
@@ -108,15 +149,18 @@ api.MapPost("/reveal/undo", (Revealer r, LiveSite site, RevealRequest q) =>
     return Sent(site, built);
 });
 
-api.MapGet("/parts/{**id}", (WorldStore store, string id) => Beats.Parts(store.Load().ById(id) ?? throw new KeyNotFoundException(id)));
-api.MapGet("/beats", (WorldStore store) => Beats.Views(store.Load()));
-api.MapPost("/beats", (WorldStore store, BeatEdit b) => new { id = store.AddBeat(b.Name, b.Place, b.Note, b.Reveals) });
-api.MapPut("/beats/{id}", (WorldStore store, string id, BeatEdit b) => { store.UpdateBeat(id, b.Name, b.Place, b.Note, b.Reveals); return new { id }; });
-api.MapDelete("/beats/{id}", (WorldStore store, string id) => { store.DeleteBeat(id); return new { id }; });
-api.MapPost("/beats/{id}/move", (WorldStore store, string id, BeatMove m) => { store.MoveBeat(id, m.To); return new { id }; });
+api.MapGet("/parts/{**id}", (WorldStore store, string id, string? group) => Beats.Parts(In(store.Load(), group).ById(id) ?? throw new KeyNotFoundException(id)));
+api.MapGet("/beats", (WorldStore store, string? group) => Beats.Views(In(store.Load(), group)));
+api.MapPost("/beats", (WorldStore store, string? group, BeatEdit b) => new { id = group is null ? store.AddBeat(b.Name, b.Place, b.Note, b.Reveals) : store.SaveBeatFor(group, null, b.Name, b.Place, b.Note, b.Reveals) });
+api.MapPut("/beats/{id}", (WorldStore store, string id, string? group, BeatEdit b) =>
+{
+    if (group is null) store.UpdateBeat(id, b.Name, b.Place, b.Note, b.Reveals); else store.SaveBeatFor(group, id, b.Name, b.Place, b.Note, b.Reveals);
+    return new { id };
+});
+api.MapPost("/beats/{id}/move", (WorldStore store, string id, string? group, BeatMove m) => { if (group is null) store.MoveBeat(id, m.To); else store.MoveBeatFor(group, id, m.To); return new { id }; });
 api.MapPost("/beats/{id}/reach", (WorldStore store, Revealer r, LiveSite site, string id, RevealRequest q) =>
 {
-    store.CheckBeat(id);
+    store.CheckBeat(q.Group, id);
     var built = q.Items.Count > 0 && r.Reveal(q.Group, q.Items); // if this is refused, the beat isn't reached either
     store.Reach(q.Group, id, DateTimeOffset.UtcNow);
     return Sent(site, built);
@@ -139,32 +183,35 @@ api.MapPut("/maps/files", async (WorldStore store, HttpRequest request, Cancella
     return Results.Ok(new { file = await store.KeepMapFile(request.Body, stop) });
 });
 api.MapGet("/maps/files/{file}", (WorldStore store, HttpResponse response, string file) => MapFile(store.MapsDir, file, response, "private, max-age=31536000, immutable"));
-api.MapPost("/maps", (WorldStore store, MapEdit m) =>
+// For one group, KnownToAll is whether that group can see it.
+api.MapPost("/maps", (WorldStore store, string? group, MapEdit m) =>
 {
+    if (group is not null) return new { id = store.SaveMapFor(group, null, m.Name, m.Picture, m.KnownToAll) };
     var id = store.AddMap(m.Name, m.Picture, m.KnownToAll);
     if (m.Show.Count > 0) store.SetAccess("map/" + id, m.Show, []);
     return new { id };
 });
-api.MapPut("/maps/{id}", (WorldStore store, string id, MapEdit m) =>
+api.MapPut("/maps/{id}", (WorldStore store, string id, string? group, MapEdit m) =>
 {
+    if (group is not null) return new { id = store.SaveMapFor(group, id, m.Name, m.Picture, m.KnownToAll) };
     store.UpdateMap(id, m.Name, m.Picture, m.KnownToAll);
     if (m.Show.Count + m.Hide.Count > 0) store.SetAccess("map/" + id, m.Show, m.Hide);
     return new { id };
 });
-api.MapDelete("/maps/{id}", (WorldStore store, string id) => { store.DeleteMap(id); return new { id }; });
-api.MapPost("/maps/{id}/pins", (WorldStore store, string id, PinSave p) =>
+api.MapPost("/maps/{id}/pins", (WorldStore store, string id, string? group, PinSave p) =>
 {
+    if (group is not null) return new { id = store.SavePinFor(group, id, null, p.Pin, p.Pin.KnownToAll) };
     var pin = store.AddPin(id, p.Pin);
     if (p.Show.Count > 0) store.SetAccess("pin/" + pin, p.Show, []);
     return new { id = pin };
 });
-api.MapPut("/maps/{id}/pins/{pin}", (WorldStore store, string id, string pin, PinSave p) =>
+api.MapPut("/maps/{id}/pins/{pin}", (WorldStore store, string id, string pin, string? group, PinSave p) =>
 {
+    if (group is not null) return new { id = store.SavePinFor(group, id, pin, p.Pin, p.Pin.KnownToAll) };
     store.UpdatePin(id, pin, p.Pin);
     if (p.Show.Count + p.Hide.Count > 0) store.SetAccess("pin/" + pin, p.Show, p.Hide);
     return new { id = pin };
 });
-api.MapDelete("/maps/{id}/pins/{pin}", (WorldStore store, string id, string pin) => { store.DeletePin(id, pin); return new { id = pin }; });
 api.MapPost("/maps/{id}/marker", (WorldStore store, Publisher p, LiveSite site, string id, MarkerMove m) =>
 {
     store.SetMarker(id, m.Group, m.At);
@@ -223,6 +270,16 @@ api.MapPost("/references/{id}/entries", (ReferenceStore refs, string id, RefEntr
 api.MapPut("/references/{id}/entries/{entry}", (ReferenceStore refs, string id, string entry, RefEntry e) => new { id = refs.SaveEntry(id, e with { Id = entry }) });
 api.MapDelete("/references/{id}/entries/{entry}", (ReferenceStore refs, string id, string entry) => { refs.DeleteEntry(id, entry); return new { id = entry }; });
 
+// The free rules. The list and texts are the same files players get, but with everything in them.
+api.MapGet("/rules/sharing", (WorldStore store) => store.RuleSharing);
+api.MapPut("/rules/sharing", (WorldStore store, Publisher p, LiveSite site, RuleSharing sharing) =>
+{
+    if (sharing == store.RuleSharing) return Sent(site, false);
+    store.RuleSharing = sharing;
+    return Rebuild(store, p, site);
+});
+api.MapGet("/rules/{file}", (RuleBook rules, string file) => RuleFile(rules, new(true, true), file));
+
 api.MapPost("/groups", (WorldStore store, GroupName g) => new { id = store.AddGroup(g.Name) });
 api.MapPut("/groups/{id}", (WorldStore store, string id, GroupName g) => { store.RenameGroup(id, g.Name); return new { id }; });
 api.MapDelete("/groups/{id}", (WorldStore store, Publisher p, LiveSite site, string id) => { store.DeleteGroup(id); return Rebuild(store, p, site); });
@@ -233,6 +290,7 @@ api.MapPost("/groups/{id}/link", (WorldStore store, Publisher p, LiveSite site, 
 var playerAssets = Path.Combine(app.Environment.ContentRootPath, "player", "assets");
 if (Directory.Exists(playerAssets))
     app.UseStaticFiles(new StaticFileOptions { RequestPath = "/preview/assets", FileProvider = new PhysicalFileProvider(playerAssets), OnPrepareResponse = c => PreviewHeaders(c.Context.Response) });
+app.MapGet("/preview/{group}/rules/{file}", (RuleBook rules, WorldStore store, string group, string file) => RuleFile(rules, store.RuleSharing, file));
 app.MapGet("/preview/{group}/{when:regex(^(now|next)$)}/{file?}", (Publisher p, HttpResponse response, string group, string when, string? file) =>
 {
     if (p.PreviewBook(group, when == "next") is not var (book, folder)) return Results.NotFound();
@@ -257,6 +315,9 @@ if (app.Configuration.GetValue<bool>("Genesis:OpenBrowser"))
 
 app.Run();
 
+static IResult RuleFile(RuleBook rules, RuleSharing sharing, string file) =>
+    rules.Files(sharing).TryGetValue(file, out var text) ? Results.Text(text, "application/json") : Results.NotFound();
+
 static void PreviewHeaders(HttpResponse r)
 {
     r.Headers.CacheControl = "no-store";
@@ -273,6 +334,8 @@ static IResult MapFile(string folder, string file, HttpResponse response, string
     response.Headers.CacheControl = cache;
     return Results.File(path, Maps.ContentType(file), enableRangeProcessing: true);
 }
+
+static World In(World world, string? group) => group is null ? world : world.For(world.Groups.FirstOrDefault(g => g.Id == group) ?? throw new InvalidEditException("That group no longer exists."));
 
 static object Sent(LiveSite site, bool built) { if (built) site.Send(); return new { published = built }; }
 
@@ -312,15 +375,31 @@ internal sealed record NewArticle(string Name, string Type, string? After, strin
 /// <param name="Groups">The groups that can see it, besides any that can because everyone does.</param>
 internal sealed record ArticleDto(string? Id, string Name, string Type, bool KnownToAll, IReadOnlyList<string> Groups, string Body, string Version, string? Reference, bool ShowReference)
 {
-    public static ArticleDto From(World world, string id)
+    /// <param name="group">Whose version. KnownToAll is then whether that group can see it.</param>
+    public static ArticleDto From(World world, string id, string? group = null)
     {
+        if (group is not null)
+        {
+            var reader = world.Groups.FirstOrDefault(g => g.Id == group) ?? throw new InvalidEditException("That group no longer exists.");
+            var own = world.For(reader).ById(id) ?? throw new KeyNotFoundException(id);
+            return new(own.Id, own.Name, own.Type, reader.Knows(own), [], own.Body, WorldStore.VersionOf(world, group, id), own.Reference, own.ShowReference);
+        }
         var a = world.ById(id) ?? throw new KeyNotFoundException(id);
         return new(a.Id, a.Name, a.Type, a.KnownToAll, [.. world.Groups.Where(g => g.Articles.Contains(id)).Select(g => g.Id)], a.Body, a.Version, a.Reference, a.ShowReference);
     }
 }
 
 /// <summary>Only the groups that changed are sent, so a reveal made in the meantime isn't undone.</summary>
-internal sealed record ArticleSave(string Name, string Type, bool KnownToAll, string Body, string Version, List<string> Show, List<string> Hide, string? Reference = null, bool? ShowReference = null);
+internal sealed record ArticleSave(string Name, string Type, bool KnownToAll, string Body, string Version, List<string> Show, List<string> Hide, string? Reference = null, bool? ShowReference = null, bool Send = false);
+internal sealed record NotesEdit(string Text, string Version);
+internal sealed record DeleteRequest(string Article, List<string> Keep, string Version);
+internal sealed record VersionStep(string Article, string Version, string? Part, bool UseBase);
+
+/// <summary>One paragraph for comparing versions, with the kind of block it is in.</summary>
+internal sealed record ParagraphDto(string Kind, string Text)
+{
+    public static ParagraphDto From(Unit u) => new(u.Kind switch { BlockKind.Dm => "dm", BlockKind.Hook => "hook", BlockKind.ReadAloud => "read-aloud", _ => "text" }, u.Text);
+}
 
 /// <summary>An entry without its text, for lists and links. Start is its first words.</summary>
 internal sealed record RefName(string Id, string Name, string Kind, int Page, string Start, IReadOnlyList<string>? Aliases);
@@ -328,7 +407,12 @@ internal sealed record RefSave(string Name, int Pages, List<RefEntry> Entries);
 
 internal sealed record ChapterDto(string? Title, string Intro, string Outro, bool KnownToAll, string Version)
 {
-    public static ChapterDto From(ChapterEdges c) => new(c.Article.Name, c.Intro, c.Outro, c.Article.KnownToAll, c.Article.Version);
+    public static ChapterDto From(World world, string slug, string? group)
+    {
+        var c = In(world, group).Chapter(slug);
+        return new(c.Article.Name, c.Intro, c.Outro, c.Article.KnownToAll, group is null ? c.Article.Version : WorldStore.VersionOf(world, group, "chapters/" + slug));
+    }
+    private static World In(World world, string? group) => group is null ? world : world.For(world.Groups.FirstOrDefault(g => g.Id == group) ?? throw new InvalidEditException("That group no longer exists."));
 }
 
 internal sealed record OutlineDto(string Text, string Version)

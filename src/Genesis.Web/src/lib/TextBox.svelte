@@ -1,9 +1,10 @@
 <script lang="ts">
   import { norm } from './markdown'
+  import { aboutRule, ruleLink, rules } from './rules.svelte'
 
   let { value = $bindable(), names, refs = [], label, rows = 12 }: { value: string; names: string[]; /** Names of entries in the DM's books, offered after "ref:". */ refs?: string[]; label: string; rows?: number } = $props()
   let box: HTMLTextAreaElement
-  let hits = $state<string[]>([])
+  let hits = $state<{ put: string; name: string; about?: string }[]>([])
   let at = $state(0)
 
   // execCommand is old, but it is the only way to change a textarea and keep Ctrl+Z working.
@@ -59,12 +60,18 @@
     const book = m && /^ref:(.*)$/i.exec(m[1])
     if (book) {
       const words = norm(book[1]).split(' ').filter(Boolean)
-      hits = words.length ? refs.filter((n) => words.every((w) => (' ' + norm(n)).includes(' ' + w))).sort((a, b) => a.length - b.length).slice(0, 7).map((n) => 'ref:' + n) : []
+      hits = words.length ? refs.filter((n) => words.every((w) => (' ' + norm(n)).includes(' ' + w))).sort((a, b) => a.length - b.length).slice(0, 7).map((n) => ({ put: 'ref:' + n, name: n })) : []
+      at = 0
+      return
+    }
+    if (m && ruleLink.test(m[1])) {
+      const kind = m[1].slice(0, m[1].indexOf(':')).toLowerCase()
+      hits = rules.search(m[1].slice(kind.length + 1).replace(/@.*/, ''), undefined, 60).filter((r) => kind === 'rule' || r.kind === kind).slice(0, 7).map((r) => ({ put: rules.link(r), name: r.name, about: aboutRule(r) }))
       at = 0
       return
     }
     const q = m ? norm(m[1]) : ''
-    hits = m ? names.filter((n) => norm(n).includes(q)).sort((a, b) => Number(!norm(a).startsWith(q)) - Number(!norm(b).startsWith(q))).slice(0, 7) : []
+    hits = m ? names.filter((n) => norm(n).includes(q)).sort((a, b) => Number(!norm(a).startsWith(q)) - Number(!norm(b).startsWith(q))).slice(0, 7).map((n) => ({ put: n, name: n })) : []
     at = 0
   }
 
@@ -80,7 +87,7 @@
     if (!hits.length) return
     if (e.key === 'ArrowDown') at = (at + 1) % hits.length
     else if (e.key === 'ArrowUp') at = (at + hits.length - 1) % hits.length
-    else if (e.key === 'Enter' || e.key === 'Tab') choose(hits[at])
+    else if (e.key === 'Enter' || e.key === 'Tab') choose(hits[at].put)
     else if (e.key === 'Escape') { hits = []; e.stopPropagation() }
     else return
     e.preventDefault()
@@ -91,7 +98,7 @@
   <textarea bind:this={box} bind:value {rows} aria-label={label} spellcheck="true" oninput={suggest} onkeydown={key} onblur={() => setTimeout(() => { if (document.activeElement !== box) hits = [] }, 150)}></textarea>
   {#if hits.length}
     <ul class="suggest" aria-label="Articles to link">
-      {#each hits as h, i (h)}<li><button type="button" class={{ on: i === at }} onmousedown={(e) => { e.preventDefault(); choose(h) }}>{h.replace(/^ref:/, '')}</button></li>{/each}
+      {#each hits as h, i (h.put)}<li><button type="button" class={{ on: i === at }} onmousedown={(e) => { e.preventDefault(); choose(h.put) }}>{h.name}{#if h.about}{" "}<small>{h.about}</small>{/if}</button></li>{/each}
     </ul>
   {/if}
 </div>

@@ -17,3 +17,4 @@ src/Genesis.Api/wwwroot/
 src/Genesis.Api/player/
 src/Genesis.Api/worker/
 *.tmp
+__pycache__/

@@ -20,7 +20,7 @@
   const parts: { id: Part; name: string; about: string }[] = [
     { id: 'display', name: 'Display', about: 'Text size, font and colors' },
     { id: 'groups', name: 'Groups', about: 'Add or rename player groups, and get their links' },
-    { id: 'site', name: 'Player site', about: 'The connection to Cloudflare, and comments' },
+    { id: 'site', name: 'Player site', about: 'The connection to Cloudflare, comments, and which rules players can look up' },
   ]
 </script>
 
@@ -33,7 +33,7 @@
     <div class="part">
       {#if part === 'display'}<div class="palette"><DisplayOptions bind:colors /></div>
       {:else if part === 'groups'}<GroupSettings {players} {site} {changed} {sent} />
-      {:else}<SiteSettings {site} {comments} {sent} {turnComments} />{/if}
+      {:else}<SiteSettings {site} {comments} {changed} {sent} {turnComments} />{/if}
     </div>
   </div>
 </Window>

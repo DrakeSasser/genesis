@@ -14,7 +14,7 @@ public sealed partial class WorldStore
     public WorldStore Snapshot => Copy(SnapshotDir);
 
     /// <summary>A published copy, or a draft of the next one.</summary>
-    internal WorldStore Copy(string at) => new(at, sources, true);
+    internal WorldStore Copy(string at) => new(at, sources, true, rules, live ?? root);
 
     private string SourcesPath => Path.Combine(root, "sources.json");
     private Dictionary<string, Source> ReadSources() => File.Exists(SourcesPath) ? JsonSerializer.Deserialize<Dictionary<string, Source>>(File.ReadAllText(SourcesPath), Json)! : [];
@@ -40,6 +40,7 @@ public sealed partial class WorldStore
                     Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(temp, f))!);
                     File.Copy(Path.Combine(root, f), Path.Combine(temp, f));
                 }
+            if (Directory.Exists(VersionsDir)) CopyFolder(VersionsDir, Path.Combine(temp, "versions"));
             var live = Load();
             Copy(temp).AddSources(live, live.SourceNames());
             UseSnapshot(temp);
@@ -47,7 +48,9 @@ public sealed partial class WorldStore
     }
 
     /// <summary>A copy of the snapshot with these articles brought up to date. Nothing changes until <see cref="UseSnapshot"/>.</summary>
-    public string DraftSnapshot(IEnumerable<string> articles)
+    /// <param name="group">Brings this group's own changes to them as well. Other groups' stay as published.</param>
+    /// <param name="onlyTheirs">Leaves the base as published, so nothing changes for any other group.</param>
+    public string DraftSnapshot(IEnumerable<string> articles, string? group = null, bool onlyTheirs = false)
     {
         lock (_lock)
         {
@@ -57,7 +60,9 @@ public sealed partial class WorldStore
             var live = Load();
             foreach (var id in articles.Distinct())
             {
-                var now = live.ById(id) ?? throw new KeyNotFoundException(id);
+                if (live.ById(id) is null && (group is null || live.Versions.GetValueOrDefault(group)?.Articles.ContainsKey(id) != true)) throw new KeyNotFoundException(id);
+                if (group is not null) draft.BringVersion(this, group, id);
+                if (onlyTheirs || live.ById(id) is not { } now) continue;
                 var before = draft.Load().ById(id);
                 if (before is not null && before.Name != now.Name) draft.SaveArticle(id, now.Name, before.Type, before.KnownToAll, before.Body, before.Version); // renames the links to it as well
                 Write(draft.PathOf(id), File.ReadAllText(PathOf(id)));

@@ -11,10 +11,14 @@
   import HelpPage from './lib/HelpPage.svelte'
   import MapPage, { type MapPlace } from './lib/MapPage.svelte'
   import { mapLink, pinsByArticle } from './lib/pins'
+  import Dice from './lib/Dice.svelte'
   import DisplaySettings from './lib/DisplaySettings.svelte'
   import PaneToggle from './lib/PaneToggle.svelte'
   import { hold, measureBar } from './lib/place'
   import Recent from './lib/Recent.svelte'
+  import RuleCard from './lib/RuleCard.svelte'
+  import { rules, type Rule } from './lib/rules.svelte'
+  import RulesList from './lib/RulesList.svelte'
   import SharedCard from './lib/SharedCard.svelte'
   import SearchBox from './lib/SearchBox.svelte'
   import { load } from './lib/theme'
@@ -30,10 +34,12 @@
   const here = location.pathname.split('/').filter(Boolean)
   const comments = here[0] === 'preview' ? undefined : new Comments(playerSource(here[here.length - 1] ?? ''))
   let panel = $state(false)
-  let page = $state<'book' | 'maps' | 'help'>('book')
+  let page = $state<'book' | 'maps' | 'rules' | 'help'>('book')
   let mapAt = $state.raw<MapPlace>({})
   let bookAt = 0
   let opened = $state.raw<SharedEntry>()
+  let ruling = $state.raw<{ start: Rule; others: Rule[] }>()
+  const openRule = (start?: Rule) => { if (start) ruling = { start, others: rules.find(`rule:${start.name}`, start.edition) } }
   const maps = $derived(book?.maps ?? [])
   const pinsOn = $derived(pinsByArticle(maps))
   async function show(next: typeof page) {
@@ -53,6 +59,8 @@
   async function followed(e: MouseEvent) {
     const key = (e.target as Element).closest?.<HTMLElement>('[data-shared]')?.dataset.shared
     if (key) { opened = book?.shared?.find((s) => s.key === key); return }
+    const rule = (e.target as Element).closest?.<HTMLElement>('[data-rule]')
+    if (rule) { if (!e.composedPath().some((x) => (x as Element).classList?.contains('rulecard'))) openRule(rules.at(...(rule.dataset.rule!.split('/') as [string, string]))); return }
     const link = (e.target as Element).closest?.('a[href^="#"]')?.getAttribute('href')
     const place = mapLink(link, maps)
     if (place) { e.preventDefault(); showMap(place); return }
@@ -95,6 +103,7 @@
       const learned = book ? next.recent.filter((i) => !seen.has(i.when + i.anchor)) : []
       const back = hold()
       book = next; last = text
+      rules.from(next)
       if (learned.length) news = learned.length > 3 ? `${learned.length} new things` : learned.map((i) => i.name).join(', ')
       await back()
     } catch { if (!book) failed = "The book didn't load. Check your connection and reload the page." } // otherwise keep showing what is already here
@@ -106,6 +115,7 @@
       if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView()
     })
     comments?.refresh()
+    rules.load('../rules/').catch(() => {}) // the book works without them
     const timer = setInterval(() => { if (document.visibilityState === 'visible') { refresh(); comments?.refresh() } }, EVERY)
     return () => clearInterval(timer)
   })
@@ -118,9 +128,10 @@
 {#if book}
   <div class={{ editing: panel, paged: page !== 'book', mapping: page === 'maps' }}>
     <header class="cover"><h1>{book.title}</h1>{#if book.cover}<Cover src="./{book.cover}" {colors} />{/if}</header>
-    <div class="bar" {@attach measureBar}><div><PaneToggle /><SearchBox {book} />
+    <div class="bar" {@attach measureBar}><div><PaneToggle /><SearchBox {book} {openRule} allRules={() => show('rules')} />
       {#if talking}<button onclick={() => comment(undefined)}>Comments{#if comments?.fresh} <span class="count">{comments.fresh}<span class="sr"> new</span></span>{/if}</button>{/if}
       {#if maps.length}<button aria-pressed={page === 'maps'} onclick={() => (page === 'maps' ? show('book') : showMap(mapAt))}>Maps</button>{/if}
+      {#if rules.ready}<button aria-pressed={page === 'rules'} onclick={() => show(page === 'rules' ? 'book' : 'rules')}>Rules</button>{/if}
       <button aria-pressed={page === 'help'} onclick={() => show(page === 'help' ? 'book' : 'help')}>Help</button>
       <DisplaySettings bind:colors /></div></div>
     <div class="view player">
@@ -131,6 +142,7 @@
         {:else}<p class="empty">Nothing here yet. It fills in as you play. <b>Help</b>, at the top, explains how it works.</p>{/if}
       </main>
       {#if page === 'maps'}<main class="maps"><MapPage {maps} src={(f) => './' + f} bind:at={mapAt} article={goToArticle}>{#snippet empty()}<p>There's no map right now. It will come back if your DM shows it again.</p>{/snippet}</MapPage></main>{/if}
+      {#if page === 'rules'}<main class="beats refs"><header class="intro-row"><h1>Rules</h1></header><RulesList open={openRule} player /></main>{/if}
       {#if page === 'help'}<main class="guide"><HelpPage comments={talking} back={() => show('book')} /></main>{/if}
       {#if panel && comments}<CommentsPanel {comments} {book} close={() => setPanel(false)} />{/if}
     </div>
@@ -139,7 +151,9 @@
       {#if comments.name === null}<NamePrompt {comments} />{/if}
     {/if}
   </div>
+  {#if ruling}{#key ruling}<RuleCard start={ruling.start} others={ruling.others} close={() => (ruling = undefined)} />{/key}{/if}
   {#if opened}<SharedCard entry={opened} close={() => (opened = undefined)} />{/if}
+  <Dice away={panel} />
   <div class="toast" role="status">
     {#if news}<a href="#recent" onclick={() => (news = '')}><b>You learned something new:</b> {news}</a><button aria-label="Dismiss" onclick={() => (news = '')}>×</button>{/if}
   </div>

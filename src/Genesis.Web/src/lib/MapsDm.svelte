@@ -6,9 +6,12 @@
   import MapReveal from './MapReveal.svelte'
   import PinForm from './PinForm.svelte'
   import { tip } from './tip'
+  import VersionChip from './VersionChip.svelte'
 
-  let { maps, mode, groups, group, at = $bindable(), article, quiet, changed, sent }: {
+  let { maps, mode, groups, group, version, remove, changes, showVersion, at = $bindable(), article, quiet, changed, sent }: {
     /** Already cut down to what matters for the group at the table. */ maps: BookMap[]; mode: Mode; groups: NamedId[]; /** The group at the table. */ group?: NamedId
+    /** The group whose version this is. Without one, it's the base. */ version?: NamedId; /** Asks, and then deletes a map or pin. */ remove: (what: NamedId) => void
+    /** Shows a map or pin next to the base's. */ changes: (id: string) => void; showVersion: (group: string) => void
     at: MapPlace; article: (anchor: string) => void; quiet: (p: BookPin) => boolean; changed: () => Promise<void>; /** Something may be on its way to the site. */ sent: () => void
   } = $props()
 
@@ -38,11 +41,12 @@
     placing = undefined
     if (p?.what === 'new') pinning = { at: spot }
     else if (p?.what === 'marker') await run(() => api.moveMarker(open.id, group!.id, spot))
-    else if (p?.what === 'move') await run(() => api.savePin(open.id, p.pin.id, { ...p.pin.edit!, ...spot }, [], []))
+    else if (p?.what === 'move') await run(() => api.savePin(open.id, p.pin.id, { ...p.pin.edit!, ...(version ? { knownToAll: !!p.pin.knownBy?.includes(version.id) } : {}), ...spot }, [], [], version?.id))
   }
   const takeBack = (what: string, name: string) => { if (confirm(`Take ${name} back from ${group!.name}? They may have seen it already.`)) run(() => api.takeBack(group!.id, [{ article: what }])) }
 
   function who(x: { knownToAll?: boolean; knownBy?: string[] | null; waiting?: string[] | null }, all = x.knownToAll) {
+    if (version) return x.waiting?.includes(version.id) ? `${version.name} will see this when you publish.` : x.knownBy?.includes(version.id) ? `${version.name} can see this.` : `Hidden from ${version.name}.`
     if (all) return 'Every group that has the map can see this, once it is published.'
     const now = (x.knownBy ?? []).filter((g) => !x.waiting?.includes(g)).map(nameOf)
     const later = (x.waiting ?? []).map(nameOf)
@@ -53,6 +57,7 @@
 {#if error}<div class="error" role="alert">{error}</div>{/if}
 <MapPage {maps} src={(f) => `/api/maps/files/${f}`} bind:at {article} {quiet} placing={words} {placed} cancel={() => (placing = undefined)}>
   {#snippet tools(map)}
+    <VersionChip of={map} changes={() => changes('map/' + map.id)} version={mode === 'build' ? showVersion : undefined} />
     {#if play}
       {#if has(map)}<button type="button" onclick={() => takeBack(`map/${map.id}`, map.name)} disabled={map.knownToAll} {@attach tip(map.knownToAll ? 'Every group has this map' : `${play.name} have this map. Click to take it back`)}>✓ Known</button>
       {:else}<button type="button" class="add" onclick={() => (revealing = { map })} {@attach tip(`Show this map to ${play.name}. You see what they'll get first`)}>Reveal map</button>{/if}
@@ -64,6 +69,7 @@
       <button type="button" onclick={() => (mapping = {})} {@attach tip('Add another map')}>New map</button>{/if}
   {/snippet}
   {#snippet about(map, pin)}
+    {#if pin.version || pin.versionsOf?.length}<div class="row-start"><VersionChip of={pin} changes={() => changes('pin/' + pin.id)} version={mode === 'build' ? showVersion : undefined} /></div>{/if}
     <p class="help">{who(pin, pin.edit?.knownToAll)}{pin.edit?.group ? ` It's only about ${nameOf(pin.edit.group)}.` : ''}</p>
     <div class="row-start">
       {#if play && !pin.edit?.knownToAll}
@@ -81,6 +87,6 @@
   {/snippet}
 </MapPage>
 
-{#if pinning && open}<PinForm map={open.id} pin={pinning.pin} at={pinning.at} {groups} owner={play?.id} close={() => (pinning = undefined)} saved={async (id) => { const m = open.id; await run(async () => {}); pinning = undefined; at = { map: m, pin: id, stay: true } }} />{/if}
-{#if mapping}<MapForm map={mapping.map} {groups} close={() => (mapping = undefined)} saved={async (id) => { await run(async () => {}); mapping = undefined; at = { map: id } }} removed={async () => { await run(async () => {}); mapping = undefined; at = {} }} />{/if}
+{#if pinning && open}<PinForm map={open.id} pin={pinning.pin} at={pinning.at} {groups} {version} remove={() => { const p = pinning!.pin!; pinning = undefined; remove({ id: 'pin/' + p.id, name: p.name }) }} close={() => (pinning = undefined)} saved={async (id) => { const m = open.id; await run(async () => {}); pinning = undefined; at = { map: m, pin: id, stay: true } }} />{/if}
+{#if mapping}<MapForm map={mapping.map} {groups} {version} remove={() => { const m = mapping!.map!; mapping = undefined; remove({ id: 'map/' + m.id, name: m.name }) }} close={() => (mapping = undefined)} saved={async (id) => { await run(async () => {}); mapping = undefined; at = { map: id } }} />{/if}
 {#if revealing && group}<MapReveal {...revealing} {group} close={() => (revealing = undefined)} done={async () => { await run(async () => {}); revealing = undefined }} />{/if}

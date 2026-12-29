@@ -19,6 +19,9 @@ const markers = (html: string) =>
     .replace(/\{source: (.*?)\|(.*?)\|(\d+)\|(\w*)\}/g, (_, words: string, book: string, page: string, key: string) => key
       ? `<button type="button" class="ref" data-shared="${key}">${words || `See it in ${book}, PDF p. ${page}`}</button>`
       : words ? `${words} <small class="src">(${book}, PDF p. ${page})</small>` : `<span class="src">From ${book}, PDF p. ${page}</span>`)
+    .replace(/\{rule: (.*?)\|(\d*)\|([a-z0-9-]*)\|(\w*)\}/g, (_, words: string, edition: string, id: string, theirs: string) => id
+      ? `<button type="button" class="ref" data-rule="${edition}/${id}"${theirs ? ` data-tip="Look it up in the ${edition} rules. Players ${theirs === 'open' ? 'can open it too' : 'only see these words'}"` : ''}>${words}</button>`
+      : `<span class="unruled" data-tip="Not found in the free rules. Players see plain words">${words}</span>`)
     .replace(/\{dm:?\s*(.*?)\}/gs, '<span class="dm-inline">$1</span>')
 
 export const render = (text: string) => markers(md.render(text))
@@ -39,6 +42,7 @@ const plain = (blocks: Block[]) =>
     .replace(/!\[.*?\]\(.*?\)/g, '')
     .replace(/\[([^\]]*)\]\(#.*?\)/g, '$1')
     .replace(/\{ref: .*?\|(.*?)\|\w*\}/g, '$1')
+    .replace(/\{rule: (.*?)\|.*?\}/g, '$1')
     .replace(/\{source: (.*?)\|(.*?)\|(\d+)\|(\w*)\}/g, (_, words: string, book: string, page: string, key: string) => (key && words ? words : `${words} (${book}, PDF p. ${page})`))
     .replace(/\{\w+:?\s*(.*?)\}/gs, '$1')
     .replace(/[*_#]+/g, '')

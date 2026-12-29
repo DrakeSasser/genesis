@@ -2,7 +2,7 @@
 
 Living documentation for people and AI assistants. **Part 1 is what exists today. Part 2 is what is agreed and coming next. Part 3 is older ideas that are not built.** Nothing in Parts 2 and 3 should be read as working.
 
-Last checked against the code: 28 December 2026. Examples use the invented sample world, never the real one.
+Last checked against the code: 29 December 2026. Examples use the invented sample world, never the real one.
 
 **Keeping this true:** change this file in the same piece of work as the code. When something from Part 2 is built, rewrite it as fact in Part 1 and add its decisions to section 10. A check in `tests/Genesis.Tests` fails if a source file isn't listed in section 3.
 
@@ -45,9 +45,14 @@ There are no accounts or roles. The two are separate programs with separate data
 | Search | In the browser, over the text that reader can see. Ignores accents, apostrophes and punctuation | 6 |
 | To-dos | Every gap in one list. Exact matches can be filled in together | 6 |
 | Groups | Several player groups, each with its own knowledge and link | 5 |
+| Group versions | A group can change, add, drop and reorder anything: articles, chapters, story beats, maps and pins. Only the differences are stored, and the rest follows the base | 5a |
+| Group page | Where a group is, the DM's notes, what it has done, and what is different for it, next to the base | 5a |
+| Deleting | Lists the groups that have their own version or know it, and lets them keep it | 5a |
+| Dice | A tray for anyone short of a die, on the player page and in Play. Rolls stay on that screen | 7d |
 | Reveal | Shows a group an article or one DM-only block, after showing the exact text. Can be taken back | 5 |
 | Maps | Pictures or moving maps with zoom, pins, notes, and a marker for each group. A pin's note also shows in its article | 7a |
 | References | The DM's own PDFs, searchable, with links from articles that open the entry. Players see which book something is from, if the DM lets them. They can open linked entries only from books marked shareable | 7b |
+| The free rules | The 2014 and 2024 rules, built in for the DM and players, with a side-by-side comparison | 7c |
 | Story beats | A page of the moments when the party learns something, what each reveals, and how far each group has got | 7 |
 | Publish | Sends all edits, after listing what each group will newly see | 8 |
 | Live updates | Uploads to Cloudflare Pages by itself. Open player pages update within about half a minute | 8 |
@@ -58,7 +63,7 @@ There are no accounts or roles. The two are separate programs with separate data
 | Help | How to use it. Players get their half, and the DM gets both | 9 |
 | Display settings | Text size, font, line length, contents width and colors, per browser | 9 |
 | Contents pane | Collapsible, resizable and hideable | 9 |
-| World Anvil import | `tools/worldanvil_import.py`, a one-time conversion | 14.6 |
+| World Anvil import | `tools/worldanvil_import.py`, a one-time conversion | 14.4 |
 
 ## 3. How it is built
 
@@ -73,7 +78,12 @@ Text always moves in this order: **files, then the filter, then assembly, then t
 | `Article.cs` | One markdown file: fields at the top, then text |
 | `Blocks.cs` | Splits text on its `:::` fences |
 | `Reading.cs` | `Reader` (the DM or a group) and `ReadingFilter`, the only code that can make a `ReadableArticle` |
-| `World.cs` | Everything in the world folder at one moment |
+| `World.cs` | Everything in the world folder at one moment. `World.For(group)` is the same with that group's changes on top |
+| `Merge.cs` | Combines a group's version of an article with later changes to the base, one paragraph at a time |
+| `Versions.cs`, `VersionedThings.cs` | Parts of `WorldStore`: save, settle, move and delete what is different for a group. The second is for everything that isn't an article |
+| `Things.cs` | Writes maps, pins, story beats and chapters as small articles, and reads them back, so versions of them work the same way |
+| `OutlineVersion.cs` | The order of a group's book as the few lines that moved |
+| `GroupPage.cs` | Gathers a group's page, and keeps the notes on it |
 | `Outline.cs` | Reads and edits the outline text |
 | `BookBuilder.cs` | Assembles a book from readable articles, smooths the joins, and checks for secret names |
 | `WorldStore.cs` | The only code that reads and writes `world/`. `Groups.cs`, `Snapshot.cs` and parts of `Beats.cs`, `Comments.cs` and `Todos.cs` are more of the same class |
@@ -86,6 +96,7 @@ Text always moves in this order: **files, then the filter, then assembly, then t
 | `Maps.cs` | Maps, pins and markers, who may see them, and keeping uploaded files |
 | `References.cs` | The DM's books and what was found in them. `WorldStore` and `Publisher` only get it as `ISources`, on purpose |
 | `Sources.cs` | `ISources`, which is all the player site can ask about the books, and reading `[[ref:…]]` links |
+| `Rules.cs` | The free rules: finding one by name, and the files that pages fetch. Players' files leave out kinds that are off |
 | `Todos.cs` | Finds, fills in and restores `{todo}` markers, and works out what an edit replaced |
 
 ### Genesis.Api: the local server
@@ -105,7 +116,10 @@ Text always moves in this order: **files, then the filter, then assembly, then t
 | `Player.svelte`, `player.ts` | The player's page. A separate build, with no editing or reveal code in it |
 | `BookView.svelte`, `Blocks.svelte`, `Cover.svelte`, `Contents.svelte`, `SearchBox.svelte`, `Recent.svelte` | Parts of the book, shared by both pages |
 | `Editor.svelte`, `TextBox.svelte` | Writing, with link suggestions |
-| `NewArticle.svelte` | The window for starting an article |
+| `NewArticle.svelte`, `DeleteArticle.svelte` | The windows for starting and deleting an article |
+| `Dice.svelte`, `dice.ts` | The dice tray, and its sums |
+| `GroupPage.svelte`, `VersionPage.svelte`, `words.ts` | The page about one group, the list of what is different on it, and marking the words that differ |
+| `VersionChip.svelte` | The small buttons that say something is a group's own version |
 | `RevealPanel.svelte`, `PublishPanel.svelte` | Reveal, and the Publish window |
 | `SettingsWindow.svelte`, `GroupSettings.svelte`, `SiteSettings.svelte` | Settings: groups and their links, Cloudflare and comments |
 | `Window.svelte` | The frame every window uses |
@@ -117,8 +131,10 @@ Text always moves in this order: **files, then the filter, then assembly, then t
 | `findentries.ts` | Finds entries in the words on a book's pages. No PDF or browser code in it |
 | `bookfile.ts` | Reads and draws PDFs with `pdf.js`, which loads only when a book is opened |
 | `refs.svelte.ts`, `kinds.ts` | The list of entries, and finding one by name |
-| `BookLinks.svelte`, `booklinks.ts` | The tick boxes under a text box, for which links show players their source |
+| `BookLinks.svelte`, `booklinks.ts` | The tick boxes under a text box, for which links to books and rules players can follow |
 | `SharedCard.svelte` | For players: an entry they may open |
+| `RulesList.svelte`, `RuleCard.svelte` | The free rules, on both pages: browsing and searching them, and the card for one |
+| `rules.svelte.ts`, `ruletext.ts` | Fetching and finding rules, and turning their text into HTML with links in it |
 | `RefsPage.svelte`, `RefBookForm.svelte`, `RefEntryForm.svelte` | The References page, adding a book, and fixing an entry |
 | `RefCard.svelte`, `PagePart.svelte` | The card for one entry, and drawing part of a page |
 | `PickRef.svelte`, `RefNote.svelte` | Which entry an article is, while editing and in the book |
@@ -146,12 +162,14 @@ Text always moves in this order: **files, then the filter, then assembly, then t
 | `outline.txt` | `# Title` starts a chapter, `= Title` is a heading, other lines are article names. Two spaces nest a line |
 | `chapters/<chapter>.md` | A chapter's intro and outro |
 | `groups.json` | Each group's name, link, and what it learned and when. `pending` holds articles waiting for the next publish, `reached` the story beats it has got to, and `markers` where it is on each map. Known maps and pins are listed with the articles, as `map/…` and `pin/…` |
+| `versions/<group>/` | What is different for that group. Missing until something is. See section 5a |
 | `comments.json` | The DM's own comments, and a copy of everyone's from the site |
 | `beats.json` | The story beats, in order. Made the first time one is changed |
 | `maps.json` | Maps, and their pins |
 | `maps/` | Map pictures and videos, named by their contents, so one never changes |
 | `images/` | `cover.svg` is for everyone, `cover-dm.svg` for the DM |
 | `world.json` | The title |
+| `rules.json` | Whether players can look up creatures and magic items. Missing until it is first changed |
 | `site.json` | The Cloudflare project's name and address, the comment database, and the key to it |
 | `.published/` | The world as last published |
 
@@ -222,14 +240,70 @@ Revealing never edits an article. It adds a line to `groups.json`, so the next g
 
 **What can't be caught:** a secret described without its name, and the name of an article that isn't marked `secret_name`. The preview of the exact text is the protection there.
 
+## 5a. Group versions
+
+The world as written is **the base**. Every group starts from it with no changes. When one group's story goes its own way, only the differences are stored, a folder for each group. This covers articles, chapter intros and outros, the order of the book, story beats, maps and pins.
+
+| In `world/versions/<group>/` | Contents |
+|---|---|
+| `articles/<type>/<name>.md` | The group's version of an article, or an article only it has |
+| `articles/chapters/…`, `beat/…`, `map/…`, `pin/…` | The same for a chapter's intro and outro, a story beat, a map and a pin, each written as a small article |
+| `start/…` | The base text each of those was made from. Something without one belongs only to the group |
+| `changes.json` | `dropped`: what is left out of its story. `places`: lines of the book, and beats, that aren't where the base has them. `titles`: what its book calls a chapter or heading |
+| `notes.md` | The DM's notes about the group. Never sent to anyone |
+
+Example, from *Curse of Strahd*. In the base, Ismark drinks at the tavern. The Tuesday group took him along, so only their version says so. When the base later gains a paragraph about his sister, both groups get it.
+
+**One rule decides everything else: the base never overwrites or deletes something a group has changed.**
+
+| In the base, the DM | A group that changed the same thing |
+|---|---|
+| Edits a paragraph or field the group didn't touch | Gets the edit |
+| Edits the same one | Keeps its own. It is listed as needing a decision |
+| Makes something DM-only that the group's words also say | Keeps its words, but they are hidden from players until the DM decides. DM-only parts already learned in play stay known |
+| Renames an article or retitles a chapter | Gets the new name, unless it has its own |
+| Moves something in the outline | Follows, except for lines the group moved itself |
+| Adds an article | Gets it, in the same place in its own order |
+| Deletes an article, beat, map or pin | Keeps it as its own, unless unticked. A map is kept with the pins the group had on it |
+| Takes a chapter out | Its own articles in that chapter go to **Not in the book yet**, and nothing of theirs is deleted |
+
+- **How versions combine.** The start, the group's text and the base are compared each time the world is read, paragraph by paragraph and field by field. Nothing is written when the base changes, so there is no half-finished state. Each paragraph carries the block it is in, so no combination can lose the `:::dm` above one. A check tries 6,000 random edits on both sides and fails if hidden text ever comes out.
+- **One set of rules.** `Things.cs` writes beats, maps, pins and chapters as articles, so all of this is the same code for each of them.
+- **The order of the book** is kept as the fewest lines that moved: which line it is under, and which it comes after. A check rearranges 1,500 random books, and fails if one doesn't come back exactly or a new base article goes missing.
+- **Undecided never blocks.** Publishing and playing go on with what the group has.
+- **DM-only blocks have one id in the base and in every version.** An id is added to the base before the first copy is made, if it had none.
+- **Links are stored with the base's names.** If a group calls something else by its own name, its pages use that name, and no base file changes. A chapter's base title isn't in the files of a group that calls it something else.
+- **It applies before the filter.** `BookBuilder` asks for `World.For(reader)` first, so publishing, reveals, previews, comments and the player view all use the group's version, and none can forget to.
+- One group's changes never go into another group's files. A map picture only one group has is only in that group's folder.
+- A group's version and notes are deleted with the group.
+
+### Where changes are made
+
+- **Play** shows the version of the group at the table. The pencil on an article, **Edit** on a chapter intro and **Edit** or **Add pin** on a map change it for that group. **Save and send now** also sends that one article, without any other unfinished edits, and without waiting for a publish if they were only just given it. The plus adds an article that only they have.
+- **Build** starts on the base every time. The list at the top switches to one group's version, and a bar says so for as long as it lasts. Everything can then be changed for that group: articles, the outline, intros, story beats and maps. To-dos belong to the base, so that button is away meanwhile.
+- In the base, anything that a group has its own version of says so, with a button that goes there.
+- The publish window names what a group with its own version gets only because the base changed.
+- **Delete** in the base lists the groups that have their own version, know it or have reached it. In a group's version it is **Leave out**, which can be undone.
+
+### The group page
+
+**Group page** in the top bar, in Play and for a group in Build. It holds:
+
+1. **Where they are:** the last story beat reached, the next one in the plan, and a piece of each map around their marker.
+2. **Your notes:** one text for the DM only, with links that work. **New session** adds today's date at the top.
+3. **What they've done:** beats reached and things revealed, by day. What was ticked while writing isn't listed, because it didn't happen in play.
+4. **What's different for them:** changed, only theirs, left out, moved, and no longer in the base (deleted outside Genesis), with what needs a decision first. Each can go **Back to base** or **Move to base**. Moving isn't offered while something needs a decision, and is refused if it depends on something else that only the group has.
+
+The number on the button counts what needs a decision, not how much is different.
+
 ## 6. The DM's page
 
 The buttons are split by what the DM is doing. Search is always there.
 
 | Where | For | Holds |
 |---|---|---|
-| **Build** | Writing the world | Show articles, outline, maps, story beats (planning them), references, to-dos, new article. Articles and intros show **Edit** |
-| **Play** | Running a session, and looking after groups | The group at the table, maps, story beats (reaching them), references, comments, player view, publish. Articles and DM-only blocks show **Reveal** |
+| **Build** | Writing the world | The base or one group's version, show articles, outline, maps, story beats (planning them), references, to-dos, new article. Articles and intros show **Edit** |
+| **Play** | Running a session, and looking after groups | The group at the table, its page, maps, story beats (reaching them), references, comments, player view, new article for the group, publish. Articles and DM-only blocks show **Reveal**. Articles have a pencil, and intros **Edit** |
 | **Settings** | Rarely changed | Display, groups and their links, the player site, help |
 
 - **The group is chosen once,** at the top of Play. Reveals, story beats and the player view all use it.
@@ -237,7 +311,7 @@ The buttons are split by what the DM is doing. Search is always there.
 - The number on **Publish** counts the articles, intros and outros that would change for any group. The number of new comments shows on **Play** while in Build.
 - Switching modes keeps the place in the book or the list of beats, and closes a panel that belongs to the other mode, asking first if it has unsaved changes.
 - In Build, the button for a beat opens it for editing. In Play, it reveals it.
-- **Windows** are for short jobs that need an answer: a new article, publishing, settings, filling in a to-do. **Side panels** are for work done while reading: editing, revealing, comments, to-dos. **Pages** need the whole screen: story beats, maps, references and help. A reference opens in a window, so the page behind it keeps its place.
+- **Windows** are for short jobs that need an answer: a new article, deleting one, publishing, settings, filling in a to-do. **Side panels** are for work done while reading: editing, revealing, comments, to-dos. **Pages** need the whole screen: story beats, maps, references, the group page and help. A reference opens in a window, so the page behind it keeps its place.
 - Clicking outside a window closes it, except where something typed would be lost. Settings opens at the side with a light shade, so changes to the display can be seen.
 - The mode and group are remembered in that browser. Players have a simpler bar, and none of this.
 
@@ -273,7 +347,7 @@ The book is filtered first, then assembled. Assembly smooths the joins without c
 A beat is a moment when the party learns something. It has a name, and optionally an article it happens in, a note for the DM, and a list of what it reveals: articles and single DM-only blocks.
 
 - **The page is in both modes.** Build adds, edits, orders and deletes beats, and only mentions who has reached each one. Play shows one group, the one at the table, and can only mark a beat, reveal what's left, or undo a mark.
-- **Beats belong to the story and are shared. How far each group has got belongs to the group.** They are kept in different files, so a second group starts from the same beats with nothing reached.
+- **How far each group has got belongs to the group.** It is kept in another file than the beats, so a second group starts from the same beats with nothing reached. A group can also have its own version of a beat, its own beats, and its own order (section 5a). Those are edited in Build, on that group.
 - Beats have an expected order, but can be reached in any order. **Here now** is the last one a group reached.
 - Reaching a beat shows its reveals with checkboxes, and then the usual preview of the exact text. If the reveal is refused, the beat isn't marked. If there is nothing new to reveal, it is simply marked.
 - If something was left out, or added to the beat later, the page shows how much is left and offers it.
@@ -289,13 +363,13 @@ A map is a picture with pins. Maps and pins follow the same rules as articles: h
 |---|---|
 | A map | Groups that know it. It is shown whole |
 | A pin | Groups that know both the map and the pin. A new pin is the DM's alone |
-| A pin about one group | Never any other group, whatever `groups.json` says |
+| A pin or map in one group's version | Never any other group. The same goes for an older pin set to be about one group, whatever `groups.json` says |
 | A group's marker | That group, and the DM. It goes out as soon as it is moved, because it isn't an edit |
 
 - **Notes are filtered like articles,** so `{dm: }`, `:::dm` and links behave the same. The secret name check covers map names, pin names and notes.
 - **Revealing** shows the exact note first. It sends that map or pin, and leaves other edits to the map at home. A pin can't be revealed before its map.
 - **A linked pin** adds its name and note to the end of its article, for readers who have both. A pin named after an article is linked to it when it is made, and the link can be removed.
-- In Play, pins about other groups aren't shown.
+- In Play, adding, editing or moving a pin changes it for the group at the table only (section 5a).
 - Pins keep their place when the picture is replaced, because places are stored as parts of the width and height.
 
 ### Files
@@ -329,7 +403,7 @@ The DM's own books, as PDFs, to look things up in and link to. Most of these boo
 |---|---|
 | **Build > References** | Add, rename and remove books. Look things up. Fix an entry, or add one |
 | **Play > References** | Look things up |
-| The search box, in both modes | Entries with a matching name are listed after the articles, under "From your books" |
+| The search box, in both modes | Entries with a matching name are listed after the articles with one, and before articles that only mention the words, under "From your books" |
 | `[[ref:Name]]` in an article | A link that opens the entry |
 | **In your books**, while editing an article | Says which entry the article is. The DM then sees the start of that entry at the end of the article. If a name is close, it is offered |
 
@@ -384,6 +458,56 @@ The browser reads the PDF and looks for headings. A heading and what follows it,
 - A secret name inside a shared entry stops a publish, as it does anywhere else.
 - On a phone, a wide entry opens as text first. Its picture keeps a readable size and scrolls sideways.
 
+
+## 7c. The free rules
+
+The free 2014 and 2024 rules (SRD 5.1 and 5.2.1), built in, for the DM and for players.
+
+| Where | What it does |
+|---|---|
+| **References > Rules**, in Build and Play | Browse by kind, or search names and text, in one edition at a time |
+| The player page's **Rules** button | The same, without creatures and magic items |
+| The search box, on both pages | Names that match, under "From the rules". 2014 only adds what 2024 doesn't have. The last row, "Search all the rules", opens the rules page with the same words, which also looks in the text |
+| `[[rule:Name]]` in an article | A link that opens the entry |
+| **Settings > Player site** | Whether players can look up creatures, and magic items. Both are off at first |
+
+**A card** has one entry. If the other edition has the same thing, it also has **2014**, **2024** and **Compare**, side by side or stacked on a phone. Conditions, spells, items and creatures named in the text open in the same card, with **Back**.
+
+### Links
+
+- `[[rule:Name]]` finds any kind. `[[spell:Shield]]` asks for one kind. The others are `condition`, `class`, `feature`, `species`, `feat`, `background`, `gear`, `item` and `monster`.
+- `@2014` at the end of the name asks for that edition. Without it, 2024 is tried first, then 2014.
+- An old name finds the new one: `[[monster:Goblin]]` opens Goblin Warrior.
+- **Suggestions** while typing, and **Copy link** on a card, always write a link that leads to that exact entry.
+
+| The DM writes | Players get |
+|---|---|
+| `[[rule:Frightened]]` | A link that opens it |
+| `[[monster:Wolf]]`, `[[item:Bag of Holding]]` | Only the name, unless that kind is turned on in Settings |
+| `[[spell:Dancing Lights\|odd lights]]` | Only the words |
+| `[[monster:Dire Wolf\|a beast\|show]]` | A link that opens it, whatever the settings are |
+
+The boxes under the text box set this, as they do for books. A creature or item opened this way travels in that group's `book.json`. The publish window lists it first.
+
+### The data
+
+- `rules/2014.json` and `rules/2024.json`, about 2 MB each, made by `tools/rules_import.py`. They are committed, because they may be shared.
+- **No single copy is complete**, so it uses two, each at a fixed commit. Most of the text is from OmnisGM's Markdown. Its 2024 creatures have no reactions and leave out some details, so those are from downfallx's Markdown, with ability scores and two dice values corrected.
+- Players' pages fetch a list of names, then the text of one kind when something in it is opened. The files are in `rules/` on the site, once for all groups.
+- **Checked against Open5e's data as a third copy.** All 319 and 339 spells are there, and over 99% the same word for word. Every creature's armor class, hit points, ability scores, dice and save DCs were compared. Where one copy disagreed with the other two, the two were used. The official PDFs themselves haven't been compared. **When importing again, compare again.**
+- **The credit for each edition must be shown** wherever its rules are. It is under the list of rules, and each card names its source.
+- This is only the free part of the published books. The rest comes from the DM's own books (section 7b).
+
+## 7d. Dice
+
+A plain dice tray for anyone who is short of a die. It is made for a phone first: the button rests where a thumb is, every target is at least 44 pixels, and the book stays where it was behind the tray.
+
+- It is on the player page and in Play. It steps aside while a panel, such as comments, is open.
+- It opens on one d20, or on what was rolled last. Tapping a die adds one, up to 40 in a roll. **Roll** can be repeated, and choosing a die after a roll starts over without the old modifier.
+- Advantage and disadvantage are only offered for a single d20, and go back to normal when the tray closes, so nobody rolls with them by accident.
+- **Rolls are private.** They aren't saved, sent or shown to anyone, the DM included. Only the last choice of dice is kept, in that browser.
+- Every side is equally likely. The numbers come from the browser's secure random source, without the small bias a plain remainder would add.
+- The dice tumble for half a second, or not at all if the device asks for less motion. Screen readers hear the total and what made it up.
 
 ## 8. Publishing
 
@@ -447,6 +571,10 @@ Examples use the Curse of Strahd setting with our own text. The player half must
 | New articles | Hidden until shown | Forgetting to decide must not leak anything |
 | Reveal and publish are separate | A reveal sends one thing, publish sends all edits | Revealing mid-session must not send half-written notes |
 | Knowledge lives in the group | Not in the article | Several groups play the same world |
+| A group's own version | Only the differences are kept, on top of the base | The base stays reusable for the next group, and most edits to it still reach everyone |
+| The base and a group both changed a paragraph | The group's stays, and the DM decides later | What happened at the table is true there. Losing it would be worse than a stale line |
+| Which version an edit changes | Play: the group's. Build: the base, until switched | At the table a change is about these people. While writing it is usually about the world |
+| Something newly hidden in the base | Hidden from groups with their own wording too | Showing it could give away what the DM just hid |
 | Player pages | Static files with secrets already removed | Nothing to break into, and free to host |
 | Host | Cloudflare Pages | One command to upload, and unlisted links work |
 | Uploads | Automatic after each reveal or publish | Asked for: no manual step at the table |
@@ -462,7 +590,11 @@ Examples use the Curse of Strahd setting with our own text. The player half must
 | Where comments live | A small service and database on Cloudflare, apart from the pages | Players need somewhere to write. The book keeps working without it |
 | The DM's private comments | Never leave the DM's computer | They are often about secrets |
 | Secrets for one player | Not planned | They would need a private link or sign-in for each player |
-| Story beats | Their own page, shared by all groups, with progress kept in each group | Progress in one group must not affect another. Leaves room for group profiles |
+| Dice rolls | Private, with no history | It stands in for a missing die. It isn't there to check on anyone |
+| Story beats | Their own page, with progress kept in each group | Progress in one group must not affect another |
+| Pins about one group | Pins in that group's version. The older setting on a base pin still works, but isn't offered for new ones | Two ways to do the same thing would be confusing |
+| Beats, pins, maps and chapters in a group's version | Kept as small articles | One set of rules to get right, instead of five |
+| Notes about a group | One text with dates in it, not a list of entries | Quick to add to after a session, and nothing to organize |
 | Matching to-dos | Always ask, never change silently | Identical words can need different answers |
 | Rules edition | 2024 by default, 2014 for comparison | What the DM's games use |
 | The DM's books | On their computer only, in neither repo | They were bought to use, not to share |
@@ -472,13 +604,20 @@ Examples use the Curse of Strahd setting with our own text. The player half must
 | What a reference card shows | The book's own page, cut to the entry | Text pulled from a PDF loses tables and order. The picture can't be wrong |
 | An entry that makes no sense | Left out, and the rest of the book is added | One bad guess used to stop a whole book |
 | Finding entries | Guessed from headings, and corrected by hand | Every publisher lays books out differently, so there is nothing exact to rely on |
+| Where the rules come from | Two Markdown copies, checked against Open5e's data | Open5e has no 2024 Rules Glossary and leaves out some tables. Each of the others has gaps or wrong numbers of its own |
+| Creatures and magic items for players | Off, and the DM can open single ones | Reading a stat block spoils a fight |
+| Rules links | Any kind works with `[[rule:…]]`, and players can open plain ones | One thing to remember, and the rules aren't secret |
 | Packages | None in .NET, few in the front end. `pdf.js` is the largest, and only the DM's page has it | Light, and little to keep updated |
+| Browser tests | In Python, on an invented world, run by GitHub on every push | They were already written that way. Only a computer that runs them needs Python |
 
 ## 11. Known limits
 
 - Publishing works on a real Cloudflare account since 27 December 2026. Comments have too, from a computer and a phone.
 - The fact fields at the top of an article are not filtered. If a group knows the article, it sees all of them. Markers such as `{dm: }` don't work there.
 - `{dm: }` notes, hooks and pictures can't be revealed. Only whole articles and `:::dm` blocks can.
+- Only articles can be sent straight away with **Save and send now**. A changed pin goes out when it is revealed, or with the next publish.
+- To-dos inside a group's version aren't in the to-do list. They are still cut out for players, and publishing warns about the gap.
+- Two paragraphs that were swapped or split count as several changes, so they can ask for more decisions than expected.
 - There is one person at the keyboard: no sign-in, and no protection if someone else uses the computer.
 - To-dos in pin notes aren't in the to-do list, and `:::dm` parts of a note can't be revealed on their own.
 - Moving maps are sent as they are, including any details stored in the file.
@@ -487,9 +626,14 @@ Examples use the Curse of Strahd setting with our own text. The player half must
 - Books made for printing have very large pictures, so a page can take several seconds to draw the first time. The card says so, and **Text** works straight away.
 - Marking out an entry by hand covers one part of one page.
 - A PDF that needs a password can't be added.
-- No spelling tolerance in search, no offline copy, no built-in rules.
+- No spelling tolerance in search, no offline copy.
+- The rules have no spell filters by class or level yet, and a rules entry can't be set as what an article is.
 
 ## 12. Tests
+
+There are two kinds: core tests and browser tests.
+
+### Core
 
 `test.cmd` runs plain checks with no test packages, each on its own copy of `sample-world/`. New rules about hiding or saving text need one. The sample world is the worked example:
 
@@ -501,7 +645,29 @@ Examples use the Curse of Strahd setting with our own text. The player half must
 
 One check makes sure no name from the real world has slipped into the code, docs or tests.
 
-**Not covered by these checks:** the pages in a browser, and finding entries in PDFs (`findentries.ts`). Both are tried by hand when they change.
+### In a browser
+
+`tests/browser/` holds the browser tests. Each one starts Genesis on a throwaway copy of a world, opens it in Chromium, and uses it as the DM or a player would. `test-browser.cmd` runs all of them, or only the ones named after it. They need Python, Playwright and Pillow, which the app itself doesn't.
+
+| File | Covers |
+|---|---|
+| `editing.py`, `todos.py` | Writing, links, the outline, and gaps to fill in |
+| `player_view.py`, `story_beats.py` | Who may see what, and revealing it in play |
+| `group_articles.py`, `group_profiles.py` | What differs for one group (section 5a) |
+| `maps.py`, `dice.py` | Maps and dice, with touch |
+| `references.py`, `sources.py`, `rules.py` | The DM's books, sharing from them, and the free rules |
+| `publishing.py`, `live_site.py`, `comments.py` | A new copy of Genesis, the player site, and the comment service |
+| `contents.py`, `layout.py`, `display.py`, `colors.py`, `help_page.py` | Finding your way, small screens, large text, and the keyboard |
+
+`run.py` runs them and `kit.py` is what they share. `candlewick/` is an invented world of 46 articles, for tests that need a full book. Books and map pictures are made while the tests run. `cloudflare_api.py` and `wrangler_stand_in.py` stand in for Cloudflare, so no test can reach a real account. The comment service itself is the real one, run by Cloudflare's own tool on the same computer.
+
+`comments.py` and `live_site.py` are skipped on Windows, unless they are asked for by name.
+
+### On GitHub
+
+`.github/workflows/tests.yml` builds the pages and runs both kinds on every push and pull request. A browser test that fails is tried once more, because GitHub's computers are slow. If one still fails, its pictures and logs are kept for a week on the run's page. The check for names from the real world needs that world, so it only runs on a computer that has one: **run `test.cmd` before pushing.**
+
+**Not covered:** real phones, browsers other than Chromium, a real Cloudflare account, and how well entries are found in real books, which may not be put in this repo.
 
 # Part 2: Next
 
@@ -509,25 +675,13 @@ One check makes sure no name from the real world has slipped into the code, docs
 
 In build order. Points marked **Proposed** are not confirmed yet.
 
-### 13.1 Group profiles
-
-Wanted. Maps built the first part: each group has a marker, and pins that are only about it.
-
-- Each group gets a page: where it is on the map and in the story, and notes that are true only for it ("killed the captain in session 9").
-- The aim is one living document, with a version for each group. A group's differences sit on top of the shared text and never edit it.
-- **To decide then:** whether a group's note can replace a passage in that group's book, or only be added beside it.
-
-### 13.2 Built-in rules
-
-The other half of references (section 7b), and the part players can use: the free 2014 and 2024 rules, found and shown the same way as the DM's own books. Sections 14.1 to 14.3 have the details.
-
-### 13.3 DM on a phone
+### 13.1 DM on a phone
 
 - Wanted, but not if it complicates the rest. Play is most of what a phone needs, and it already fits one.
 - **Proposed:** a private connection from the phone to the app on the DM's computer, using an existing tool such as Tailscale. Secrets stay on that computer, and Genesis itself only needs a setting (`AllowedHosts`). The computer has to be on.
 - Not proposed: putting the DM's version online behind a login.
 
-### 13.4 Uncovering a map
+### 13.2 Uncovering a map
 
 Maybe later: a map that fills in as a group explores it ("fog of war"). Hidden areas would have to be cut out of the picture before it is sent, not covered in the page.
 
@@ -535,41 +689,7 @@ Maybe later: a map that fills in as a group explores it ("fog of war"). Hidden a
 
 ## 14. Kept for later
 
-### 14.1 Rules lookup
-
-Conditions, spells, monsters and rules for both editions, searchable beside the world. `[[rule:frightened]]`, `[[monster:doppelganger]]` and `[[rule:exhaustion@2014]]` are reserved for this, and show as plain text today.
-
-### 14.2 Where the rules would come from
-
-Import once from the Open5e repository, folder `data/v2/wizards-of-the-coast`. Pin the import to a commit. Reviewed at commit `50dbe59` (4 December 2026).
-
-| | 2014 | 2024 | Same name in both |
-|---|---|---|---|
-| Conditions | 15 | 15 | 15 |
-| Skills | 18 | 18 | 18 |
-| Spells | 319 | 339 | 317 |
-| Monsters | 325 | 331 | 283 |
-| General rules sections | 221 | 55 | 22 |
-
-All data for both editions is under 1 MB compressed, so phones can carry both.
-
-This is SRD content only, not the full published books. Anything else is a short entry written by the DM with a book and page reference. Both SRD versions are licensed under CC-BY-4.0, so the app and the player site must show the attribution statement from each SRD they include.
-
-**Editions**
-
-- Every rules entry is keyed by kind, slug **and** edition from the first import.
-- The world has a default edition: **2024**.
-- A rules card with a match in the other edition shows `2014 | 2024 | Compare`. Compare puts them side by side, or stacked on a phone.
-- Matching is by name, plus a small hand-made list for renames, such as Flying Sword to Animated Flying Sword and Quipper to Piranha.
-- Some old names have no single match. 2024 has no plain "Goblin", only Goblin Minion, Goblin Warrior and Goblin Boss. `[[monster:goblin]]` therefore offers a choice when saving.
-- General rules sections were reorganized too much to pair automatically. They get no Compare button unless paired by hand.
-- Switching edition changes rules lookups only. It never converts the DM's own stat blocks.
-
-**What players could search**
-
-Conditions, skills, spells, equipment, species, classes, feats and general rules. **Monsters and magic items are left out of the player build by default**, with a setting to include them.
-
-### 14.3 Homebrew built on the rules
+### 14.1 Homebrew built on the rules
 
 Rules entries are read-only. "Clone" copies one into a new world entry of type Monster or Item, with `based on` pointing to the original.
 
@@ -579,7 +699,7 @@ Refer to a rule with a link instead of pasting its text. Pasted text goes stale:
 
 New spells, feats, species, subclasses and house rules are **Homebrew** entries. They appear in search beside the official rules, with a label. If a house rule fills in `changes rule`, the official rule's card shows a notice linking to it, so nobody reads the old version by mistake.
 
-### 14.4 Extra fields for each type
+### 14.2 Extra fields for each type
 
 All optional. Fields marked (DM) would be DM-only unless switched.
 
@@ -605,16 +725,15 @@ All optional. Fields marked (DM) would be DM-only unless switched.
 
 Event dates are free text ("3rd of Frostwane, 412") plus a sort number. A real in-world calendar can come later without changing the data.
 
-### 14.5 Smaller ideas
+### 14.3 Smaller ideas
 
-- **Party notes:** something one group believes or changed ("Vey died in session 9"), without editing the article.
 - **Player names:** a different name shown to players until the true one is revealed.
 - **More blocks:** `:::sidebar`, `:::statblock`, and rollable `:::table`.
 - **Book lists:** every article matching a type or parent place.
 - **At the table:** pinned entries, quick notes, link previews, spelling tolerance, and an offline copy.
 - **Later still:** storyline view of linked scenes, timeline, encounter builder.
 
-### 14.6 The World Anvil import
+### 14.4 The World Anvil import
 
 Done once, and kept in `tools/`. It changed markup, never wording. It can't tell public text from secret text inside a paragraph, so everything it imported starts hidden.
 

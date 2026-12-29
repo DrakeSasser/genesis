@@ -1,9 +1,10 @@
 <script lang="ts">
   import { api, type SiteStatus } from './api'
+  import { rules } from './rules.svelte'
   import type { CommentsState } from './comments.svelte'
 
-  let { site, comments, sent, turnComments }: {
-    site?: SiteStatus; comments: CommentsState; sent: () => void; turnComments: (on: boolean) => Promise<void>
+  let { site, comments, changed, sent, turnComments }: {
+    site?: SiteStatus; comments: CommentsState; changed: () => Promise<void>; sent: () => void; turnComments: (on: boolean) => Promise<void>
   } = $props()
   let busy = $state(false)
   let error = $state('')
@@ -16,6 +17,17 @@
     busy = true; error = ''; status = ''
     try { await turnComments(on); status = on ? 'Players can comment now' : 'Comments are off' } catch (e) { error = (e as Error).message }
     busy = false
+  }
+  async function share(which: 'monsters' | 'items', on: boolean) {
+    error = ''
+    const next = { ...rules.sharing, [which]: on }
+    try {
+      const r = await api.shareRules(next)
+      rules.sharing = next
+      status = on ? 'Players can look them up now' : "Players can't look them up any more"
+      await changed()
+      if (r.published) sent()
+    } catch (e) { rules.sharing = { ...rules.sharing }; error = (e as Error).message }
   }
   async function again() {
     error = ''
@@ -48,4 +60,11 @@
     <button type="button" class="quiet" disabled={busy} onclick={() => turn(false)}>{busy ? 'Turning off' : 'Turn off comments'}</button>
   {/if}
 </div>
+{#if rules.ready}<div class="group">
+  <h2>Rules for players</h2>
+  <p>Players can look up the free D&D rules: conditions, spells, classes, equipment and the rest. These two are up to you.</p>
+  <label class="tick"><input type="checkbox" checked={rules.sharing.items} onchange={(e) => share('items', e.currentTarget.checked)} /><span>Magic items</span></label>
+  <label class="tick"><input type="checkbox" checked={rules.sharing.monsters} onchange={(e) => share('monsters', e.currentTarget.checked)} /><span>Creatures, with their stat blocks</span></label>
+  <p class="help">Changes here reach players at once. While one is off, you can still let players open a single creature or item, by ticking its link under the text box when you edit an article.</p>
+</div>{/if}
 <p role="status">{status}</p>

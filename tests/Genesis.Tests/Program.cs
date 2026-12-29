@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Genesis.Core;
 
 // Plain checks with no test packages, so they run anywhere:  dotnet run --project tests/Genesis.Tests
@@ -844,6 +845,451 @@ Check("Groups can be added, renamed and removed, and links replaced", w =>
     w.Store.DeleteGroup(id); True(w.Store.Load().Groups.All(g => g.Id != id), "gone");
 });
 
+Check("The built-in rules are all there, with their credit", _ =>
+{
+    var rules = new RuleBook(Path.Combine(repo, "rules"));
+    var files = rules.Files(new(true, true));
+    int Count(string f) => JsonDocument.Parse(files[f]).RootElement.EnumerateObject().Count();
+    Equal("15,15,319,339,317,330", string.Join(",", new[] { "2014-condition", "2024-condition", "2014-spell", "2024-spell", "2014-monster", "2024-monster" }.Select(f => Count(f + ".json"))));
+    Equal(24, JsonDocument.Parse(files["2024-monster.json"]).RootElement.EnumerateObject().Count(e => e.Value.GetString()!.Contains("# Reactions"))); // one source leaves these out
+    Has(files["index.json"], "Creative Commons Attribution 4.0"); Has(files["index.json"], "System Reference Document 5.1 "); Has(files["index.json"], "System Reference Document 5.2.1");
+    string Found(string kind, string name, string? edition = null) => rules.Find(kind, name, edition) is var (e, r) ? $"{e}/{r.Id}" : "";
+    Equal("2024/condition-frightened", Found("rule", "frightened"));
+    Equal("2014/condition-exhaustion", Found("rule", "Exhaustion", "2014"));
+    Equal("2024/spell-shield", Found("spell", "Shield"));
+    Equal("2024/monster-goblin-warrior", Found("monster", "Goblin")); // its new name
+    Equal("2014/monster-orc", Found("monster", "Orc")); // the species is no stand-in for it
+    Equal("", Found("rule", "Lyre of Testing"));
+});
+
+Check("Players open rules, but creatures and items only if the DM says so", w =>
+{
+    w.Fixture(); w.UseRules(Path.Combine(repo, "rules"));
+    var town = w.Get("place/town");
+    w.Store.SaveArticle(town.Id, town.Name, town.Type, false, "[[rule:Frightened]] of [[spell:Dancing Lights|odd lights]], [[monster:Wolf]], [[monster:Dire Wolf|a beast|show]], [[item:Bag of Holding]] and [[rule:Nothing Such]]. {dm: [[monster:Doppelganger|x|show]]}", town.Version);
+    string Text(string reader) => w.Book(reader).Item2.Chapters.SelectMany(c => c.Items).First(i => i.Name == "Town").Blocks[0].Text;
+    Equal("{rule: Frightened|2024|condition-frightened|} of odd lights, Wolf, {rule: a beast|2024|monster-dire-wolf|}, Bag of Holding and Nothing Such.", Text("tuesday"));
+    Has(Text("dm"), "{rule: Wolf|2024|monster-wolf|words}"); Has(Text("dm"), "{rule: Nothing Such|||}"); Has(Text("dm"), "{rule: a beast|2024|monster-dire-wolf|open}");
+    Equal("monster-dire-wolf", string.Join(",", w.Book("tuesday").Item2.Rules!.Select(r => r.Id)));
+    var site = w.Publisher(out var output);
+    Has(string.Join(";", site.Preview().Single(g => g.Id == "tuesday").Opens), "Dire Wolf (2024 rules)");
+    site.Publish();
+    string[] Sent() => [.. Directory.EnumerateFiles(Path.Combine(output, "rules")).Select(f => Path.GetFileName(f)!)];
+    True(Sent().Contains("2024-spell.json") && !Sent().Any(f => f.Contains("monster") || f.Contains("item")), "kept back"); Lacks(File.ReadAllText(Path.Combine(output, "rules", "index.json")), "Bag of Holding");
+    w.Store.RuleSharing = new(Monsters: true); site.WriteSite(); // the published copy follows the setting at once
+    True(Sent().Contains("2024-monster.json") && !Sent().Any(f => f.Contains("item")), "creatures only"); Has(Text("tuesday"), "{rule: Wolf|2024|monster-wolf|}");
+    w.Store.RuleSharing = new(); site.WriteSite(); True(!Sent().Any(f => f.Contains("monster")), "taken down");
+});
+
+Check("Combining a group's version with the base keeps both sides' edits", _ =>
+{
+    static string Go(string start, string theirs, string now, out int conflicts)
+    {
+        static Article A(string b) => Article.Parse("x/y", "---\nname: X\n---\n\n" + b.Replace("/", "\n\n").Replace("~", "\n"));
+        var m = Merge.Combine(A(start), A(theirs), A(now)); conflicts = m.Conflicts;
+        return m.Article.Body.Replace("\n\n", "/").Replace("\n", "~");
+    }
+    void Is(string want, int conflicts, string start, string theirs, string now) { Equal(want, Go(start, theirs, now, out var c), $"{start} | {theirs} | {now}"); Equal(conflicts, c, $"conflicts in {start} | {theirs} | {now}"); }
+    Is("A2/B/C2", 0, "A/B/C", "A/B/C2", "A2/B/C");
+    Is("A2/B2/C", 0, "A/B/C", "A/B2/C", "A2/B/C"); // side by side
+    Is("A2/B/C", 1, "A/B/C", "A2/B/C", "A3/B/C"); // the group's stays
+    Is("A2/B/C", 0, "A/B/C", "A2/B/C", "A2/B/C");
+    Is("A/New/B/C", 0, "A/B/C", "A/New/B/C", "A/B/C");
+    Is("A/One/Two/B", 0, "A/B", "A/Two/B", "A/One/B"); // both added something there
+    Is("A/One/B", 0, "A/B", "A/One/B", "A/One/B");
+    Is("A/C", 0, "A/B/C", "A/C", "A/B/C"); Is("A/B2/C", 1, "A/B/C", "A/B2/C", "A/C"); Is("A/C", 1, "A/B/C", "A/C", "A/B2/C");
+    // Hidden in the base after the group changed it: hidden for the group too.
+    Is(":::dm #k~Vey is really a mimic now~:::", 1, "Vey is really a mimic", "Vey is really a mimic now", ":::dm #k~Vey is really a mimic~:::");
+    Is("A/:::dm~Vey is really a mimic now~:::", 1, "A/Vey is really a mimic", "A/Vey is really a mimic now", "A/Vey is {dm: really a mimic}");
+    Is("Vey runs the docks", 1, "Vey runs the harbor", "Vey runs the docks", "Vey runs the port/:::dm #k~Something new~:::"); // a new secret says nothing about the old words
+    Is(":::dm #k~A/Mine/B~:::", 1, "A/B", "A/Mine/B", ":::dm #k~A/B~:::"); // added in the middle of what is now secret
+});
+
+Check("A group's version holds only its changes, and follows the base for the rest", w =>
+{
+    w.Fixture();
+    World Now() => w.Store.Load();
+    Reader G(string id) => Now().Groups.First(g => g.Id == id);
+    Article T(string id, string g = "tuesday") => Now().For(G(g)).ById(id)!;
+    void Theirs(string id, string body, string? name = null, bool visible = true, string g = "tuesday") => w.Store.SaveVersion(g, id, name ?? T(id, g).Name, T(id, g).Type, visible, body, WorldStore.VersionOf(Now(), g, id));
+    void Base(string id, string body, string? name = null) { var a = w.Get(id); w.Store.SaveArticle(id, name ?? a.Name, a.Type, a.KnownToAll, body, a.Version); }
+    string Folder(string g = "tuesday") => Path.Combine(w.Root, "versions", g);
+    IReadOnlyList<VersionChange> Changes(string g = "tuesday") => WorldStore.Changes(Now(), g);
+
+    // A DM-only block written by hand has no id. Both copies must end up with the same one, or an edit in the base would look like a clash.
+    Directory.CreateDirectory(Path.Combine(w.Root, "articles/place")); File.WriteAllText(Path.Combine(w.Root, "articles/place/mill.md"), "---\nname: Mill\ntype: place\n---\nOld.\n\n:::dm\nIt has a cellar.\n:::\n");
+    Theirs("place/mill", "New.\n\n:::dm\nIt has a deep cellar.\n:::"); Base("place/mill", w.Get("place/mill").Body.Replace("Old", "Old and grey"));
+    Equal(w.Get("place/mill").Body.Split('#')[1][..6], T("place/mill").Body.Split('#')[1][..6]); Equal(1, Changes().Single().Conflicts); Has(T("place/mill").Body, "deep cellar");
+    w.Store.BackToBase("tuesday", "place/mill", WorldStore.VersionOf(Now(), "tuesday", "place/mill")); File.Delete(Path.Combine(w.Root, "articles/place/mill.md")); if (Directory.Exists(Path.Combine(w.Root, "versions"))) Directory.Delete(Path.Combine(w.Root, "versions"), true);
+
+    Base("place/town", "One.\n\nTwo.\n\nThree.");
+    True(!Directory.Exists(Path.Combine(w.Root, "versions")), "nothing is stored for a group with no changes");
+    Theirs("place/town", "One.\n\nTwo burned down.\n\nThree.");
+    Equal("One.\n\nTwo.\n\nThree.", w.Get("place/town").Body); Equal("One.\n\nTwo.\n\nThree.", T("place/town", "sunday").Body);
+    Has(w.Text("tuesday"), "burned down"); Lacks(w.Text("sunday"), "burned down"); Lacks(w.Text("dm"), "burned down");
+    Equal(1, Directory.EnumerateFiles(Path.Combine(Folder(), "articles"), "*.md", SearchOption.AllDirectories).Count());
+    // The base goes on being edited, here or by hand.
+    Base("place/town", "One, fixed.\n\nTwo.\n\nThree.\n\nFour.");
+    Equal("One, fixed.\n\nTwo burned down.\n\nThree.\n\nFour.", T("place/town").Body); Equal(0, Changes().Single().Conflicts);
+    Base("place/town", "One, fixed.\n\nTwo, reworded.\n\nThree.\n\nFour.");
+    Has(T("place/town").Body, "burned down"); Lacks(T("place/town").Body, "reworded");
+    var c = Changes().Single(); Equal("changed", c.Kind); Equal(1, c.Conflicts); Equal(3, c.Same);
+    var part = c.Parts.Single(); Equal("Two, reworded.", part.Base.Single().Text); Equal("Two burned down.", part.Theirs.Single().Text);
+    // Editing something else in it leaves that question open.
+    Theirs("place/town", T("place/town").Body + "\n\nFive."); Equal(1, Changes().Single().Conflicts);
+    Throws<ConflictException>(() => w.Store.Settle("tuesday", "place/town", part.Id, false, "old"));
+    w.Store.Settle("tuesday", "place/town", part.Id, false, Changes().Single().Version);
+    Equal(0, Changes().Single().Conflicts); Has(T("place/town").Body, "burned down"); Has(T("place/town").Body, "Five.");
+    Base("place/town", "One, fixed.\n\nTwo, again.\n\nThree.\n\nFour.");
+    w.Store.Settle("tuesday", "place/town", Changes().Single().Parts.First(p => p.Id is not null).Id, true, Changes().Single().Version);
+    Has(T("place/town").Body, "Two, again."); Lacks(T("place/town").Body, "burned"); Has(T("place/town").Body, "Five.");
+    // Going back leaves no trace, and so does editing it until it is the same.
+    w.Store.BackToBase("tuesday", "place/town", Changes().Single().Version);
+    Equal(0, Changes().Count); True(!Directory.Exists(Folder()), "nothing left over");
+    Theirs("place/town", "Different."); Theirs("place/town", w.Get("place/town").Body); True(!Directory.Exists(Folder()), "the same as the base again");
+    // Hidden from one group only.
+    Theirs("place/town", w.Get("place/town").Body, visible: false); Lacks(w.Text("tuesday"), "Two, again."); Has(w.Text("sunday"), "Two, again.");
+    Theirs("place/town", w.Get("place/town").Body, visible: true); True(G("tuesday").Knows(T("place/town")), "shown again");
+});
+
+Check("A group's order of the book comes back exactly, and the base's new articles are never lost from it", w =>
+{
+    var random = new Random(11);
+    static string N(string t) => string.Join('\n', t.Split('\n').Where(l => l.Trim().Length > 0));
+    for (var round = 0; round < 1500; round++)
+    {
+        w.Fixture();
+        foreach (var d in new[] { "articles", "versions" }) if (Directory.Exists(Path.Combine(w.Root, d))) Directory.Delete(Path.Combine(w.Root, d), true);
+        var names = Enumerable.Range(1, random.Next(2, 9)).Select(i => "A" + i).ToList();
+        foreach (var n in names.Append("New")) w.File($"articles/place/{n.ToLowerInvariant()}.md", $"---\nname: {n}\ntype: place\n---\nText.\n");
+        string Lines(List<string> articles, int chapters)
+        {
+            var text = "";
+            var at = 0;
+            for (var c = 0; c < chapters; c++)
+            {
+                text += $"# C{(char)('a' + random.Next(3))}{c}\n";
+                var depth = -1;
+                for (var n = c == chapters - 1 ? articles.Count - at : random.Next(0, articles.Count - at + 1); n > 0; n--) { depth = random.Next(0, depth + 2); text += new string(' ', depth * 2) + (random.Next(7) == 0 ? $"= H{random.Next(3)}\n" + new string(' ', depth * 2) : "") + articles[at++] + "\n"; }
+            }
+            return text;
+        }
+        // The same titles and articles, shuffled, with some lines taken out.
+        w.File("outline.txt", Lines(names, random.Next(1, 4)));
+        var theirs = Lines([.. names.OrderBy(_ => random.Next()).Take(random.Next(1, names.Count + 1))], random.Next(1, 4));
+        var start = w.Store.ReadOutline().Text;
+        w.Store.SaveOutlineFor("tuesday", theirs, w.Store.ReadOutlineFor("tuesday").Version);
+        Equal(N(theirs), N(w.Store.ReadOutlineFor("tuesday").Text), $"round {round}\n{start}--\n{theirs}");
+        Equal(N(start), N(w.Store.ReadOutlineFor("sunday").Text)); Equal(start, w.Store.ReadOutline().Text);
+        // Saving it again as it is changes nothing.
+        var file = Path.Combine(w.Root, "versions/tuesday/changes.json"); var was = File.Exists(file) ? File.ReadAllText(file) : "";
+        w.Store.SaveOutlineFor("tuesday", theirs, w.Store.ReadOutlineFor("tuesday").Version); Equal(was, File.Exists(file) ? File.ReadAllText(file) : "");
+        // Something new in the base, after something the group still has.
+        var after = names[random.Next(names.Count)];
+        w.File("outline.txt", Outline.Insert(start, "New", after, null));
+        var now = w.Store.ReadOutlineFor("tuesday").Text;
+        True(theirs.Split('\n').Where(l => l.Trim().Length > 0).All(l => now.Split('\n').Any(x => x.Trim() == l.Trim())), "nothing of theirs is lost");
+        if (start.Contains("\n" + after + "\n") && Outline.Parse(start).First(c => c.Nodes.Any(n => n.Title == after)).Title is var chapter && Outline.Parse(theirs).Any(c => c.Title == chapter)) Has(now, "New");
+        // Back to base.
+        var order = WorldStore.Changes(w.Store.Load(), "tuesday").FirstOrDefault(c => c.Type == "order");
+        if (order is not null) w.Store.BackToBase("tuesday", order.Id, order.Version);
+        Equal(N(w.Store.ReadOutline().Text), N(w.Store.ReadOutlineFor("tuesday").Text));
+    }
+});
+
+Check("A group's own chapters, titles and intros", w =>
+{
+    w.Fixture();
+    w.File("outline.txt", "# One\nTown\n  Rook\n# Two\nHidden Order\n");
+    World Now() => w.Store.Load();
+    Reader G(string id = "tuesday") => Now().Groups.First(g => g.Id == id);
+    string Order(string g = "tuesday") => w.Store.ReadOutlineFor(g).Text;
+    void Set(string text, string g = "tuesday") => w.Store.SaveOutlineFor(g, text, w.Store.ReadOutlineFor(g).Version);
+    IReadOnlyList<VersionChange> Changes(string g = "tuesday") => WorldStore.Changes(Now(), g);
+    void Intro(string slug, string intro, bool known = true) => w.Store.SaveChapterFor("tuesday", slug, intro, "", known, WorldStore.VersionOf(Now(), "tuesday", "chapters/" + slug));
+    string Read(string g = "tuesday") => string.Join("|", BookBuilder.Build(Now(), G(g)).Chapters.Select(c => c.Title + ": " + string.Join(" ", c.Intro.Select(b => b.Text))));
+    w.Store.SaveChapter("one", "The base's words.\n\nMore of them.\n\n:::dm\nA secret plan.\n:::", "", true, "");
+    Intro("one", "Their words.\n\nMore of them.\n\n:::dm\nA secret plan.\n:::");
+    Equal("One: Their words.\n\nMore of them.", Read()); Equal("One: The base's words.\n\nMore of them.", Read("sunday"));
+    var c = Now().Chapter("one"); w.Store.SaveChapter("one", c.Intro.Replace("More of", "Many more of"), "", true, c.Article.Version);
+    Equal("One: Their words.\n\nMany more of them.", Read()); Equal(0, Changes().Single().Conflicts); Lacks(w.Text("tuesday"), "secret plan");
+    // Called something else, which players see and the base's title stays out of their files.
+    Set(Order().Replace("# One", "# After the Fire"));
+    Equal("After the Fire: Their words.\n\nMany more of them.", Read()); Equal("# One", Order("sunday").Split('\n')[0]);
+    var site = w.Publisher(out var output); site.Publish(); var sent = File.ReadAllText(Path.Combine(output, G().Link, "book.json")); Has(sent, "after-the-fire"); Lacks(sent, "\"one\"");
+    // The base renames it too. Theirs keeps its title, its intro, and its place.
+    var o = w.Store.ReadOutline(); w.Store.SaveOutline(o.Text.Replace("# One", "# First"), o.Version);
+    Has(Read(), "After the Fire: Their words."); Has(Read("sunday"), "First: The base's"); True(Changes().All(x => x.Kind == "changed"), "nothing is orphaned by a new title");
+    // A chapter of their own, with an article of their own in it, and one that moved there.
+    Set("# After the Fire\nTown\n# Exile\nRook\n# Two\nHidden Order\n"); w.Store.CreateOwn("tuesday", "The Camp", "place", null, "Exile", true); Intro("exile", "They left.");
+    Equal("# After the Fire\nTown\n# Exile\nRook\nThe Camp\n# Two\nHidden Order\n", string.Join("\n", Order().Split('\n').Where(l => l.Length > 0)) + "\n"); Has(Read(), "Exile: They left."); Lacks(w.Text("sunday"), "Exile");
+    // A save of one article brings the chapter it is in.
+    var r = new Revealer(w.Store, site); r.SendVersion("tuesday", "place/the-camp"); Has(File.ReadAllText(Path.Combine(output, G().Link, "book.json")), "The Camp");
+    // Their order becomes the base. What only they have doesn't, and what they left out isn't lost.
+    var hid = Now().Item("faction/order")!; w.Store.LeaveOut("tuesday", hid.Id, WorldStore.VersionOf(Now(), "tuesday", hid.Id));
+    var mine = Order(); var order = Changes().First(x => x.Type == "order"); True(order.Parts.Any(p => p.Label == "Rook"), "says what moved"); w.Store.MoveToBase("tuesday", order.Id, order.Version);
+    Equal("# After the Fire|Town|# Exile|Rook|# Two|Hidden Order", string.Join("|", w.Store.ReadOutline().Text.Split('\n').Where(l => l.Length > 0))); Equal(mine, Order()); True(Changes().All(x => x.Type != "order"), "they follow it again");
+    // The chapter goes from the base. Their article is kept, and the DM is asked to place it.
+    o = w.Store.ReadOutline(); w.Store.SaveOutline("# After the Fire\nTown\nRook\n# Two\nHidden Order\n", o.Version);
+    True(BookBuilder.Build(Now().For(G()), Reader.Dm).Unplaced.Any(a => a.Name == "The Camp"), "unplaced, not gone"); True(Changes().Any(x => x.Id == "chapters/exile"), "their intro is still listed");
+});
+
+Check("A group's own story beats", w =>
+{
+    w.Fixture(); w.File("beats.json", "[]");
+    World Now() => w.Store.Load();
+    Reader G(string id = "tuesday") => Now().Groups.First(g => g.Id == id);
+    string Beats(string? g = "tuesday") => string.Join("|", (g is null ? Now() : Now().For(G(g))).Beats.Select(b => b.Name));
+    string V(string id) => WorldStore.VersionOf(Now(), "tuesday", "beat/" + id);
+    var (a, b, c) = (w.Store.AddBeat("Arrive", null, "Be on time", [new("place/town")]), w.Store.AddBeat("Meet", "place/town", null, [new("person/rook")]), w.Store.AddBeat("Leave", null, null, []));
+    w.Store.SaveBeatFor("tuesday", b, "Meet at night", "place/town", null, [new("person/rook"), new("place/town", "two")]);
+    Equal("Arrive|Meet at night|Leave", Beats()); Equal("Arrive|Meet|Leave", Beats("sunday")); Equal("Arrive|Meet|Leave", Beats(null));
+    // The base still reaches the rest of it.
+    w.Store.UpdateBeat(b, "Meet", null, "Raining", [new("person/rook")]); var t = Now().For(G()).Beats[1]; Equal("Raining", t.Note!); Equal(null, t.Place); Equal(2, t.Reveals.Count);
+    w.Store.UpdateBeat(b, "Meet", null, "Raining", []); var change = WorldStore.Changes(Now(), "tuesday").Single(); Equal(1, change.Conflicts); Equal(2, Now().For(G()).Beats[1].Reveals.Count);
+    Has(string.Join("|", change.Parts.SelectMany(p => p.Theirs).Select(u => u.Text)), "One DM-only part of Town"); w.Store.Settle("tuesday", change.Id, change.Parts.First(p => p.Id is not null).Id, true, change.Version); Equal(0, Now().For(G()).Beats[1].Reveals.Count);
+    // Their own, in their own order.
+    var d = w.Store.SaveBeatFor("tuesday", null, "Betrayed", null, null, [new("person/rook")]); w.Store.MoveBeatFor("tuesday", d, 0); w.Store.MoveBeatFor("tuesday", c, 1);
+    Equal("Betrayed|Leave|Arrive|Meet at night", Beats()); Equal("Arrive|Meet|Leave", Beats(null)); w.Store.AddBeat("Return", null, null, []); Has(Beats(), "Return");
+    True(WorldStore.Changes(Now(), "tuesday").Any(x => x.Id == "beat-order"), "the order is listed");
+    // Left out, and brought back where it was.
+    w.Store.LeaveOut("tuesday", "beat/" + a, V(a)); Lacks(Beats(), "Arrive"); w.Store.BackToBase("tuesday", "beat/" + a, V(a)); Has(Beats(), "Arrive");
+    // Reached and then deleted from the base: kept by a group that changed it, gone for the others.
+    foreach (var g in new[] { "tuesday", "sunday" }) w.Store.Reach(g, b, DateTimeOffset.UtcNow); var was = Beats();
+    Equal("tuesday changed|sunday reached", string.Join("|", w.Store.DeleteEffects("beat/" + b).Select(e => $"{e.Id} {e.Has}")));
+    w.Store.DeleteBeat(b); Equal(was, Beats()); Lacks(Beats("sunday"), "Meet"); Equal(1, G().Reached.Count); Equal(0, G("sunday").Reached.Count);
+    // To the base, beside its neighbour. One that needs an article only they have is refused.
+    w.Store.MoveToBase("tuesday", "beat/" + d, V(d)); Has(Beats(null), "Betrayed"); Equal(was, Beats());
+    var camp = w.Store.CreateOwn("tuesday", "The Camp", "place", "Town", null, true); var e = w.Store.SaveBeatFor("tuesday", null, "Camp", camp, null, []);
+    Throws<InvalidEditException>(() => w.Store.MoveToBase("tuesday", "beat/" + e, V(e)));
+});
+
+Check("A group's own maps and pins", w =>
+{
+    w.Fixture();
+    World Now() => w.Store.Load();
+    Reader G(string id = "tuesday") => Now().Groups.First(g => g.Id == id);
+    var (one, two) = ("0123456789abcdef0123.png", "1123456789abcdef0123.png"); foreach (var f in new[] { one, two }) w.File("maps/" + f, "x");
+    var picture = new MapPicture(one, one, null, 100, 100);
+    PinEdit Pin(string name, string note = "", double x = 0.5) => new(name, note, x, 0.5, "medium", "#c0392b", null, null, true);
+    string V(string id) => WorldStore.VersionOf(Now(), "tuesday", id);
+    var m = w.Store.AddMap("Region", picture, true); var mill = w.Store.AddPin(m, Pin("Mill", "It grinds.\n\nIt is loud.\n\n:::dm\nA body is inside.\n:::")); var inn = w.Store.AddPin(m, Pin("Inn")); var site = w.Publisher(out var output); site.Publish();
+    string Sent(string g = "tuesday") => File.ReadAllText(Path.Combine(output, G(g).Link, "book.json"));
+    string Pins(string g = "tuesday") => string.Join("|", BookBuilder.Build(Now(), G(g)).Maps.SelectMany(x => x.Pins).Select(p => p.Name + (p.Note.Count > 0 ? ": " + p.Note[0].Text.Replace("\n\n", " ") : "")));
+    PinEdit Edit(string id) => Now().For(G()).Maps.SelectMany(x => x.Pins).First(p => p.Id == id) is var p ? new(p.Name, p.Note, p.X, p.Y, p.Size, p.Color, p.Article, null, false) : null!;
+
+    w.Store.SavePinFor("tuesday", m, mill, Edit(mill) with { Note = Edit(mill).Note.Replace("It grinds.", "They burned it."), Color = "#2b2838" }, true);
+    Equal("Mill: They burned it. It is loud.|Inn", Pins()); Equal("Mill: It grinds. It is loud.|Inn", Pins("sunday"));
+    w.Store.UpdatePin(m, mill, Pin("Mill", Now().Maps[0].Pins[0].Note.Replace("loud", "silent"), 0.7)); Equal("Mill: They burned it. It is silent.|Inn", Pins()); Equal(0.7, Edit(mill).X);
+    // The base hides what theirs still says.
+    w.Store.UpdatePin(m, mill, Pin("Mill", ":::dm #x\nIt grinds.\n:::\n\nIt is silent.", 0.7)); Lacks(Pins(), "burned"); var change = WorldStore.Changes(Now(), "tuesday").Single(); Equal(1, change.Conflicts); Equal("Region", change.Where!); True(change.Parts.Any(p => p.Held), "held back");
+    Has(string.Join("|", change.Parts.SelectMany(p => p.Theirs).Select(u => u.Text)), "Black"); w.Store.Settle("tuesday", change.Id, null, false, change.Version); Has(Pins(), "burned");
+    // Their own pin and map, which nobody else gets.
+    var camp = w.Store.SavePinFor("tuesday", m, null, Pin("Camp", "[[Rook]] sleeps here."), false); Lacks(Pins(), "Camp"); var r = new Revealer(w.Store, site);
+    Equal("Camp", r.PreviewMap("tuesday", m, camp).Pins.Single().Name); r.RevealMap("tuesday", m, camp); Has(Sent(), "Camp"); Lacks(Sent("sunday"), "Camp"); Lacks(Sent("sunday"), "burned"); Lacks(Sent(), "burned"); // only the pin was sent
+    var cave = w.Store.SaveMapFor("tuesday", null, "Cave", picture with { File = two, Copy = two }, false); var gem = w.Store.SavePinFor("tuesday", cave, null, Pin("Gem"), true); w.Store.SetMarker(cave, "tuesday", new(0.1, 0.1));
+    r.RevealMap("tuesday", cave, null); r.RevealMap("tuesday", cave, gem); Has(Sent(), "Cave"); Has(Sent(), "Gem"); Lacks(Sent("sunday"), "Cave"); True(File.Exists(Path.Combine(output, G().Link, two)) && !File.Exists(Path.Combine(output, G("sunday").Link, two)), "the picture goes to them alone");
+    Throws<KeyNotFoundException>(() => w.Store.SetMarker(cave, "sunday", new(0.1, 0.1)));
+    // A picture only a version uses isn't tidied away.
+    File.SetLastWriteTimeUtc(Path.Combine(w.Root, "maps", two), DateTime.UtcNow.AddDays(-3)); w.Store.UpdateMap(m, "Region", picture, true); True(File.Exists(Path.Combine(w.Root, "maps", two)), "kept");
+    // Hidden from them alone, and left out.
+    w.Store.SavePinFor("tuesday", m, inn, Edit(inn), false); Lacks(Pins(), "Inn"); Has(Pins("sunday"), "Inn"); w.Store.SavePinFor("tuesday", m, inn, Edit(inn), true); Has(Pins(), "Inn");
+    w.Store.LeaveOut("tuesday", "pin/" + inn, V("pin/" + inn)); Lacks(Pins(), "Inn"); True(site.Preview().First(g => g.Id == "tuesday").Conflicts == 0, "nothing to decide");
+    // The base's map is deleted. Theirs stays with their pins, and the other group's goes.
+    Equal("tuesday changed|sunday learned|nobody learned", string.Join("|", w.Store.DeleteEffects("map/" + m).Select(e => $"{e.Id} {e.Has}"))); var had = Pins(); w.Store.DeleteMap(m);
+    Equal(had.Split('|').Order().First(), Pins().Split('|').Order().First()); Has(Pins(), "burned"); Has(Pins(), "Camp"); Lacks(Pins(), "Inn"); Equal("", Pins("sunday"));
+    // To the base: the map first, then what is on it.
+    Throws<InvalidEditException>(() => w.Store.MoveToBase("tuesday", "pin/" + camp, V("pin/" + camp))); w.Store.MoveToBase("tuesday", "map/" + m, V("map/" + m)); w.Store.MoveToBase("tuesday", "pin/" + camp, V("pin/" + camp));
+    Equal("Camp", string.Join("|", Now().Maps.Single().Pins.Select(p => p.Name))); Equal("", Pins("sunday")); Has(Pins(), "Camp");
+    // Deleting a map only they have takes its pins.
+    w.Store.LeaveOut("tuesday", "map/" + cave, V("map/" + cave)); Lacks(Pins(), "Gem"); True(!Directory.EnumerateFiles(Path.Combine(w.Root, "versions"), gem + ".md", SearchOption.AllDirectories).Any(), "gone"); True(!G().Markers.ContainsKey(cave), "and their marker");
+});
+
+Check("The DM's page about a group", w =>
+{
+    w.Fixture(); w.File("beats.json", "[]");
+    var (a, b) = (w.Store.AddBeat("Arrive", null, null, []), w.Store.AddBeat("Meet", null, null, [])); w.Store.Reach("tuesday", a, DateTimeOffset.UtcNow); w.Store.Learn("tuesday", [new("place/town", "two")], DateTimeOffset.UtcNow);
+    var v = w.Store.ViewGroup("tuesday"); Equal("Arrive", v.Here!.Name); Equal("Meet", v.Next!.Name); Equal("beat Arrive|part Town", string.Join("|", v.History.Select(e => $"{e.What} {e.Name}"))); Equal("Other secret", v.History[1].Text!); Equal("1 of 3", $"{v.Knows} of {v.Articles}");
+    // Notes stay with the DM, follow new names, and go when the group does.
+    w.Store.SaveNotes("tuesday", "They owe [[Rook]] a favor.", v.NotesVersion); Throws<ConflictException>(() => w.Store.SaveNotes("tuesday", "x", v.NotesVersion));
+    var r = w.Get("person/rook"); w.Store.SaveArticle(r.Id, "Raven", "person", false, r.Body, r.Version); Has(w.Store.ViewGroup("tuesday").Notes, "[[Raven]]"); Has(w.Store.ViewGroup("tuesday").NoteBlocks[0].Text, "](#person-rook)");
+    Equal("", w.Store.ViewGroup("sunday").Notes); Equal(0, WorldStore.Changes(w.Store.Load(), "tuesday").Count);
+    var site = w.Publisher(out var output); site.Publish(); foreach (var f in Directory.EnumerateFiles(output, "book.json", SearchOption.AllDirectories)) Lacks(File.ReadAllText(f), "favor");
+    w.Store.DeleteGroup("tuesday"); True(!File.Exists(Path.Combine(w.Root, "versions/tuesday/notes.md")), "gone");
+});
+
+Check("A group's version from before it could have its own order still reads the same", w =>
+{
+    w.Fixture();
+    w.File("versions/tuesday/articles/person/widow.md", "---\nname: \"The Widow\"\ntype: \"person\"\nvisibility: \"dm\"\n---\n\nHers.\n");
+    w.File("versions/tuesday/articles/place/camp.md", "---\nname: \"The Camp\"\ntype: \"place\"\nvisibility: \"dm\"\n---\n\nTheirs.\n");
+    w.File("versions/tuesday/changes.json", """{ "dropped": ["faction/order"], "places": { "person/widow": { "after": "person/rook", "chapter": "One" }, "place/camp": { "after": null, "chapter": "One" } } }""");
+    Equal("# One\nTown\n  Rook\n  The Widow\nThe Camp\n", w.Store.ReadOutlineFor("tuesday").Text); Equal(3, WorldStore.Changes(w.Store.Load(), "tuesday").Count);
+});
+
+Check("Renaming works in the base and in a group's version", w =>
+{
+    w.Fixture();
+    World Now() => w.Store.Load();
+    Reader G() => Now().Groups.First(g => g.Id == "tuesday");
+    Article T(string id) => Now().For(G()).ById(id)!;
+    void Theirs(string id, string body, string? name = null) => w.Store.SaveVersion("tuesday", id, name ?? T(id).Name, T(id).Type, true, body, WorldStore.VersionOf(Now(), "tuesday", id));
+    var town = w.Get("place/town"); w.Store.SaveArticle(town.Id, "Town", "place", town.KnownToAll, "Home of [[Rook]].", town.Version);
+    // They call it something else. Every article of theirs that links to it says so, and no base file does.
+    Theirs("person/rook", "A crow.", "Magpie");
+    Equal("Home of [[Magpie]].", T("place/town").Body); Equal("Home of [[Rook]].", w.Get("place/town").Body);
+    True(Now().For(G()).Outline.SelectMany(c => c.Nodes).Any(n => n.Title == "Magpie"), "in their outline"); Lacks(w.Text("tuesday"), "[Rook]"); Lacks(w.Text("sunday"), "Magpie");
+    // Their own edit of an article with that link isn't a change to the link.
+    Theirs("place/town", "Home of [[Magpie]].\n\nIt floods.");
+    Has(File.ReadAllText(Path.Combine(w.Root, "versions/tuesday/articles/place/town.md")), "[[Rook]]");
+    // Then the base renames it. Their name for it stays, and the links keep working.
+    var rook = w.Get("person/rook"); w.Store.SaveArticle(rook.Id, "Raven", rook.Type, rook.KnownToAll, rook.Body, rook.Version);
+    Equal("Magpie", T("person/rook").Name); Equal("Home of [[Magpie]].\n\nIt floods.", T("place/town").Body); Equal("Home of [[Raven]].", w.Get("place/town").Body);
+    Equal(0, WorldStore.Changes(Now(), "tuesday").Sum(c => c.Conflicts));
+    // Without a name of their own, they get the new one.
+    town = w.Get("place/town"); w.Store.SaveArticle(town.Id, "Harbor Town", "place", town.KnownToAll, town.Body, town.Version); Equal("Harbor Town", T("place/town").Name);
+    Throws<InvalidEditException>(() => { var t = w.Get("place/town"); w.Store.SaveArticle(t.Id, "Magpie", "place", t.KnownToAll, t.Body, t.Version); });
+    Throws<InvalidEditException>(() => w.Store.CreateArticle("Magpie", "person", null, null));
+});
+
+Check("A group can have articles of its own, and leave others out", w =>
+{
+    w.Fixture();
+    World Now() => w.Store.Load();
+    Reader G(string id = "tuesday") => Now().Groups.First(g => g.Id == id);
+    string V(string id) => WorldStore.VersionOf(Now(), "tuesday", id);
+    var outline = w.Store.ReadOutline().Text;
+    var id = w.Store.CreateOwn("tuesday", "The Ash Widow", "person", "Town", null, true);
+    w.Store.SaveVersion("tuesday", id, "The Ash Widow", "person", true, "She lost everything in [[Town]].", V(id));
+    Has(w.Text("tuesday"), "lost everything"); foreach (var other in new[] { "sunday", "nobody", "dm" }) Lacks(w.Text(other), "Ash Widow");
+    Equal(outline, w.Store.ReadOutline().Text); Equal("own", WorldStore.Changes(Now(), "tuesday").Single().Kind);
+    var nodes = Now().For(G()).Outline.SelectMany(c => c.Nodes).Select(n => n.Title).ToList(); Equal("Town", nodes[..nodes.IndexOf("The Ash Widow")].Last(n => n == "Town"));
+    Throws<InvalidEditException>(() => w.Store.CreateArticle("The Ash Widow", "person", null, null));
+    // The base can have an article with the same file name later, without the two being mixed up.
+    True(w.Store.CreateArticle("The ash, widow", "person", null, null).Id != id, "another id");
+    // Out of their story: gone from the book, the outline and the links, for them only.
+    w.Store.LeaveOut("tuesday", "place/town", V("place/town"));
+    Lacks(w.Text("tuesday"), "\"Name\":\"Town\""); Has(w.Text("sunday"), "\"Name\":\"Town\"");
+    Lacks(System.Text.Json.JsonSerializer.Serialize(BookBuilder.Build(Now().For(G()), Reader.Dm)), "{missing: Town}"); Equal(0, BookBuilder.Build(Now().For(G()), Reader.Dm).Problems.Count);
+    True(Now().For(G()).Outline.SelectMany(c => c.Nodes).Any(n => n.Title == "The Ash Widow"), "what came after it is still placed");
+    w.Store.BackToBase("tuesday", "place/town", V("place/town")); Has(w.Text("tuesday"), "\"Name\":\"Town\"");
+    // Good enough for everyone.
+    w.Store.MoveToBase("tuesday", id, V(id));
+    Has(w.Text("dm"), "lost everything"); Has(w.Text("tuesday"), "lost everything"); Lacks(w.Text("sunday"), "Ash Widow"); // the others haven't met her
+    Has(w.Store.ReadOutline().Text, "The Ash Widow"); True(!Directory.Exists(Path.Combine(w.Root, "versions", "tuesday", "articles")), "not theirs alone any more");
+    // The same for a change to a base article, including its name.
+    w.Store.SaveVersion("tuesday", "place/town", "Ashtown", "place", true, "Rebuilt.", V("place/town"));
+    w.Store.MoveToBase("tuesday", "place/town", V("place/town"));
+    Equal("Ashtown", w.Get("place/town").Name); Equal("Rebuilt.", w.Get("place/town").Body); Has(w.Get(id).Body, "[[Ashtown]]"); Equal(0, WorldStore.Changes(Now(), "tuesday").Count);
+});
+
+Check("Deleting from the base never takes a group's own version away", w =>
+{
+    w.Fixture();
+    World Now() => w.Store.Load();
+    Reader G(string id) => Now().Groups.First(g => g.Id == id);
+    string V(string id, string g = "tuesday") => WorldStore.VersionOf(Now(), g, id);
+    w.Store.SaveVersion("tuesday", "place/town", "Town", "place", true, "Their town.", V("place/town"));
+    var site = w.Publisher(out var output); site.Publish();
+    string Page(string g) => File.ReadAllText(Path.Combine(output, G(g).Link, "book.json"));
+    Equal("sunday:learned,tuesday:changed", string.Join(",", w.Store.DeleteEffects("place/town").Select(e => $"{e.Id}:{e.Has}").Order()));
+    var before = Now().For(G("tuesday")).Outline.SelectMany(c => c.Nodes).Select(n => n.Title).ToList();
+    Throws<ConflictException>(() => w.Store.DeleteArticle("place/town", ["tuesday"], "old"));
+    w.Store.DeleteArticle("place/town", ["tuesday"], w.Get("place/town").Version);
+    True(Now().ById("place/town") is null, "gone from the base"); Lacks(w.Store.ReadOutline().Text, "Town\n"); Equal(0, BookBuilder.Build(Now(), Reader.Dm).Problems.Count);
+    Has(w.Text("tuesday"), "Their town."); Equal(string.Join(",", before), string.Join(",", Now().For(G("tuesday")).Outline.SelectMany(c => c.Nodes).Select(n => n.Title)));
+    Equal("own", WorldStore.Changes(Now(), "tuesday").Single().Kind);
+    site.Publish(); Has(Page("tuesday"), "Their town."); Lacks(Page("sunday"), "Town");
+    // A group that only learned it can keep a copy too.
+    w.Store.DeleteArticle("person/rook", ["sunday"], w.Get("person/rook").Version); True(Now().For(G("sunday")).ById("person/rook") is not null && Now().For(G("tuesday")).ById("person/rook") is null, "kept by one group");
+    // Deleted some other way, their version is still there, and they are told.
+    var id = w.Store.CreateArticle("The Mill", "place", null, Now().Outline[0].Title).Id;
+    w.Store.SaveVersion("tuesday", id, "The Mill", "place", true, "Haunted.", V(id)); File.Delete(Path.Combine(w.Root, "articles", id + ".md"));
+    Has(w.Text("tuesday"), "Haunted."); Equal("orphan", WorldStore.Changes(Now(), "tuesday").First().Kind);
+    w.Store.KeepOrphan("tuesday", id); Equal("own", WorldStore.Changes(Now(), "tuesday").First(c => c.Id == id).Kind);
+    // Deleting a group takes its version with it, published copy included, so a new group of that name starts from the base.
+    w.Store.DeleteGroup("tuesday"); True(!Directory.Exists(Path.Combine(w.Root, "versions", "tuesday")) && !Directory.Exists(Path.Combine(w.Root, ".published", "versions", "tuesday")), "no version left");
+});
+
+Check("One group's changes are only ever sent to that group", w =>
+{
+    w.Fixture();
+    World Now() => w.Store.Load();
+    Reader G(string id) => Now().Groups.First(g => g.Id == id);
+    string V(string id) => WorldStore.VersionOf(Now(), "tuesday", id);
+    var site = w.Publisher(out var output); site.Publish();
+    string All(string g) => string.Join("\n", Directory.EnumerateFiles(Path.Combine(output, G(g).Link)).Select(File.ReadAllText));
+    void Theirs(string id, string body) => w.Store.SaveVersion("tuesday", id, w.Get(id).Name, w.Get(id).Type, true, body, V(id));
+    var others = new[] { "sunday", "nobody" };
+    Theirs("place/town", "Only Tuesday burned it.\n\n:::dm\nThe mayor did it.\n:::");
+    Lacks(All("tuesday"), "burned it"); // edits wait
+    var town = w.Get("place/town"); w.Store.SaveArticle(town.Id, town.Name, town.Type, town.KnownToAll, "Unfinished base edit.", town.Version);
+    // Sent on its own: theirs goes out, and the unfinished edit in the base doesn't, not even to others.
+    var sunday = All("sunday"); new Revealer(w.Store, site).SendVersion("tuesday", "place/town");
+    Has(All("tuesday"), "burned it"); Lacks(All("tuesday"), "mayor"); Lacks(All("tuesday"), "Unfinished"); Equal(sunday, All("sunday"));
+    // A secret that only their version has can be revealed to them.
+    var part = Beats.Parts(Now().For(G("tuesday")).ById("place/town")!).Single();
+    var preview = new Revealer(w.Store, site).Preview("tuesday", [new("place/town", part.Part)]); Has(string.Join(";", preview.Shown.SelectMany(s => s.Blocks).Select(b => b.Text)), "mayor did it");
+    new Revealer(w.Store, site).Reveal("tuesday", [new("place/town", part.Part)]); Has(All("tuesday"), "mayor did it");
+    var own = w.Store.CreateOwn("tuesday", "The Pyre", "place", "Town", null, false); w.Store.SaveVersion("tuesday", own, "The Pyre", "place", false, "Still smoking.", V(own));
+    new Revealer(w.Store, site).Reveal("tuesday", [new(own)]); Has(All("tuesday"), "Still smoking.");
+    Throws<InvalidEditException>(() => { try { new Revealer(w.Store, site).Reveal("sunday", [new(own)]); } catch (KeyNotFoundException e) { throw new InvalidEditException(e.Message); } });
+    site.Publish();
+    foreach (var g in others) foreach (var s in new[] { "burned it", "mayor", "Pyre", "smoking" }) Lacks(All(g), s);
+    // The base hiding something hides it for them as well, even where they reworded it.
+    town = w.Get("place/town"); w.Store.SaveArticle(town.Id, town.Name, town.Type, town.KnownToAll, "The well is poisoned.", town.Version); w.Store.BackToBase("tuesday", "place/town", V("place/town"));
+    Theirs("place/town", "The well is poisoned badly."); site.Publish(); Has(All("tuesday"), "poisoned");
+    town = w.Get("place/town"); w.Store.SaveArticle(town.Id, town.Name, town.Type, town.KnownToAll, ":::dm\nThe well is poisoned.\n:::", town.Version); site.Publish();
+    Lacks(All("tuesday"), "poisoned"); True(WorldStore.Changes(Now(), "tuesday").First().Parts.Any(p => p.Held), "and it says why"); Equal(1, site.Preview().Single(g => g.Id == "tuesday").Conflicts);
+});
+
+Check("Nothing that either side hides comes out visible, whatever the edits", _ =>
+{
+    var random = new Random(7);
+    var words = Enumerable.Range(0, 40).Select(i => $"w{i}a w{i}b w{i}c w{i}d").ToArray();
+    for (var round = 0; round < 6000; round++)
+    {
+        var next = 0;
+        List<Unit> start = [.. Enumerable.Range(0, random.Next(1, 7)).Select(_ => Fresh())];
+        var (theirs, now) = (Change(start), Change(start));
+        static Article A(List<Unit> u) => Article.Parse("x/y", "---\nname: X\n---\n\n" + Merge.Join(u));
+        var m = Merge.Combine(A(start), A(theirs), A(now));
+        var made = Merge.Split(m.Article.Body);
+        var story = $"round {round}\nSTART\n{Merge.Join(start)}\nTHEIRS\n{Merge.Join(theirs)}\nBASE\n{Merge.Join(now)}\nMADE\n{m.Article.Body}";
+        foreach (var u in made.Where(u => !u.Hidden))
+        {
+            bool Open(List<Unit> l) => l.Any(x => !x.Hidden && x.Text == u.Text);
+            bool Hid(List<Unit> l) => l.Any(x => x.Hidden && x.Text == u.Text) && !Open(l);
+            True(Open(theirs) || Open(now), "shown, but neither side shows it: " + u.Text + "\n" + story);
+            True(!Hid(now) || !Open(start), "the base hid this: " + u.Text + "\n" + story);
+            True(!start.Any(s => !s.Hidden && u.Text.StartsWith(s.Text + " ") && now.Any(x => x.Hidden && x.Text == s.Text)), "a reworded version of what the base hid: " + u.Text + "\n" + story);
+            True(!Hid(theirs) || !Open(start), "the group's version hid this: " + u.Text + "\n" + story);
+        }
+        if (Merge.Same(start, now)) Equal(Merge.Join(theirs), m.Article.Body, story);
+        if (m.Conflicts == 0) foreach (var u in theirs.Where(u => !start.Any(s => s.Same(u)))) True(made.Any(x => x.Text == u.Text), "the group's words are lost: " + u.Text + "\n" + story);
+
+        Unit Fresh() => random.Next(4) == 0 ? new(BlockKind.Dm, "k" + next, null, words[next++]) : new(BlockKind.Text, null, null, words[next++]);
+        List<Unit> Change(List<Unit> from)
+        {
+            var l = from.ToList();
+            for (var n = random.Next(0, 4); n > 0 && next < 38; n--)
+            {
+                var at = l.Count == 0 ? 0 : random.Next(l.Count);
+                switch (random.Next(6))
+                {
+                    case 0: l.Insert(random.Next(l.Count + 1), Fresh()); break;
+                    case 1 when l.Count > 0: l.RemoveAt(at); break;
+                    case 2 when l.Count > 0: l[at] = l[at] with { Text = l[at].Text + $" more{next++}" }; break;
+                    case 3 when l.Count > 0: { var to = random.Next(at, l.Count); var id = "n" + next++; for (var i = at; i <= to; i++) l[i] = new(BlockKind.Dm, id, null, l[i].Text); break; } // hide a passage
+                    case 5 when l.Count > 0: { var moved = l[at]; l.RemoveAt(at); l.Insert(random.Next(l.Count + 1), moved); break; }
+                    case 4 when l.Count > 0 && l[at].Hidden: l[at] = new(BlockKind.Text, null, null, l[at].Text); break; // make public
+                }
+            }
+            return l;
+        }
+    }
+});
+
 Check("The spec lists every source file", _ =>
 {
     var spec = File.ReadAllText(Path.Combine(repo, "docs/SPEC.md"));
@@ -870,7 +1316,7 @@ if (Directory.Exists(real))
         // One-word names like "Humans" are too common to look for, unless the name itself is a secret.
         var names = world.Articles.SelectMany(a => a.Aliases.Prepend(a.Name).Where(n => a.SecretName || n.Contains(' '))).Append(world.Title)
             .Where(n => n.Length > 4 && sample.Find(n) is null && n != sample.Title).Distinct().ToList();
-        var skip = new[] { "world", "publish", "bin", "obj", "node_modules", "wwwroot", "player", ".git", ".vs" };
+        var skip = new[] { "world", "publish", "rules", "bin", "obj", "node_modules", "wwwroot", "player", ".git", ".vs" };
         var found = Files(new DirectoryInfo(repo), skip).Where(f => f.Length < 2_000_000 && f.Extension is ".cs" or ".md" or ".ts" or ".js" or ".svelte" or ".css" or ".html" or ".json" or ".py" or ".txt" or ".cmd" or ".svg")
             .SelectMany(f => { var t = File.ReadAllText(f.FullName); return names.Where(n => t.Contains(n, StringComparison.OrdinalIgnoreCase)).Select(n => $"{Path.GetRelativePath(repo, f.FullName)}: {n}"); }).ToList();
         Equal("", string.Join("; ", found));
@@ -929,6 +1375,8 @@ internal sealed class TestWorld : IDisposable
         output = Path.Combine(Root, "publish");
         return new(Store, Path.Combine(Root, "player"), output, sources);
     }
+
+    public void UseRules(string folder) => Store = new WorldStore(Root, rules: new RuleBook(folder));
 
     public void File(string path, string text)
     {

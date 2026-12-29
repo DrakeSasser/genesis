@@ -4,9 +4,18 @@
   import RefBookForm from './RefBookForm.svelte'
   import RefEntryForm from './RefEntryForm.svelte'
   import { about, refs, type RefAt } from './refs.svelte'
+  import { rules, type Rule } from './rules.svelte'
+  import RulesList from './RulesList.svelte'
   import { tip } from './tip'
 
-  let { mode, changed, sent, open }: { /** Books are added and changed in Build. */ mode: Mode; /** What players can see may be different now. */ changed: () => Promise<void>; /** The site is on its way. */ sent: () => void; open: (at: RefAt) => void } = $props()
+  let { mode, changed, sent, open, openRule }: { /** Books are added and changed in Build. */ mode: Mode; /** What players can see may be different now. */ changed: () => Promise<void>; /** The site is on its way. */ sent: () => void; open: (at: RefAt) => void; openRule: (r: Rule) => void } = $props()
+
+  const KEY = 'genesis-refs'
+  let part = $state<'rules' | 'books'>(read())
+  function read() { try { return localStorage.getItem(KEY) === 'books' ? 'books' : 'rules' } catch { return 'rules' } }
+  function turn(to: typeof part) { part = to; try { localStorage.setItem(KEY, to) } catch { /* until the page closes */ } }
+
+  $effect(() => { if (rules.asked) part = 'rules' })
 
   let query = $state('')
   let inText = $state.raw<RefHit[]>([])
@@ -48,8 +57,13 @@
 
 <header class="intro-row">
   <h1>References</h1>
-  {#if mode === 'build'}<button type="button" class="save" onclick={() => (adding = true)} {@attach tip('Add a PDF, so you can look things up in it')}>Add a book</button>{/if}
+  {#if mode === 'build' && part === 'books'}<button type="button" class="save" onclick={() => (adding = true)} {@attach tip('Add a PDF, so you can look things up in it')}>Add a book</button>{/if}
 </header>
+<div class="seg which" role="group" aria-label="What to look in">
+  <button type="button" class="quiet" aria-pressed={part === 'rules'} onclick={() => turn('rules')} {@attach tip('The free 2024 and 2014 rules, built in')}>Rules</button>
+  <button type="button" class="quiet" aria-pressed={part === 'books'} onclick={() => turn('books')} {@attach tip('The PDFs you have added')}>Your books</button>
+</div>
+{#if part === 'rules'}<RulesList open={openRule} />{:else}
 <p class="help">Your own books, to look things up in and link to. Players see a book's name and page where you link to it. They can only open a linked entry if you make its book shareable.</p>
 {#if error}<div class="error" role="alert">{error}</div>{/if}
 
@@ -81,5 +95,6 @@
   {/each}
 {/if}
 
+{/if}
 {#if adding}<RefBookForm close={() => (adding = false)} saved={async () => { await refs.refresh(); adding = false }} />{/if}
 {#if entering}<RefEntryForm book={entering} close={() => (entering = undefined)} saved={async () => { await refs.refresh(); entering = undefined }} />{/if}

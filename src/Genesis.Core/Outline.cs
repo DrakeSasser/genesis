@@ -1,9 +1,19 @@
 namespace Genesis.Core;
 
 /// <summary>A line in a chapter: an article name, or a heading that only groups what is indented below it.</summary>
-public sealed record OutlineNode(int Depth, string Title, bool IsGroup);
+public sealed record OutlineNode(int Depth, string Title, bool IsGroup)
+{
+    /// <summary>In a group's version: what the line is known by, whatever this group calls it.</summary>
+    internal string? Key { get; init; }
+}
 
-public sealed record OutlineChapter(string Title, List<OutlineNode> Nodes);
+public sealed record OutlineChapter(string Title, List<OutlineNode> Nodes)
+{
+    internal string? Key { get; init; }
+
+    /// <summary>What the file with its intro and outro is called. It goes by the base's title.</summary>
+    public string Slug => World.Slug(Key?[1..] ?? Title);
+}
 
 /// <summary>
 /// The order of the book. "# Title" starts a chapter, "= Title" is a group heading,
@@ -28,8 +38,28 @@ public static class Outline
         return chapters;
     }
 
+    public static string Write(IEnumerable<OutlineChapter> chapters) =>
+        string.Join('\n', chapters.Select(c => $"# {c.Title}\n" + string.Concat(c.Nodes.Select(n => $"{new string(' ', n.Depth * 2)}{(n.IsGroup ? "= " : "")}{n.Title}\n"))));
+
     public static string Rename(string text, string from, string to) =>
         string.Join('\n', text.ReplaceLineEndings("\n").Split('\n').Select(l => l.Trim() == from ? l.Replace(from, to) : l));
+
+    /// <summary>Takes articles out. What was indented under one moves up to its level.</summary>
+    public static string Remove(string text, Func<string, bool> which)
+    {
+        var result = new List<string>();
+        var gone = new Stack<int>();
+        foreach (var line in text.ReplaceLineEndings("\n").Replace("\t", "  ").TrimEnd('\n').Split('\n'))
+        {
+            var chapter = line.StartsWith("# ");
+            if (chapter) gone.Clear();
+            var blank = line.Trim().Length == 0;
+            if (!blank) while (gone.Count > 0 && Indent(line) <= gone.Peek()) gone.Pop();
+            if (!blank && !chapter && !line.TrimStart().StartsWith("= ") && which(line.Trim())) { gone.Push(Indent(line)); continue; }
+            result.Add(blank || chapter ? line : line[Math.Min(Indent(line), gone.Count * 2)..]);
+        }
+        return string.Join('\n', result) + '\n';
+    }
 
     /// <summary>Adds an article below another one, or at the end of a chapter.</summary>
     public static string Insert(string text, string name, string? after, string? chapter)

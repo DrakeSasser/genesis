@@ -8,9 +8,9 @@
   import TextBox from './TextBox.svelte'
   import Window from './Window.svelte'
 
-  let { map, pin, at, groups, owner, saved, close }: {
+  let { map, pin, at, groups, version, saved, remove, close }: {
     /** The map's id. */ map: string; /** Undefined for a new one. */ pin?: BookPin; at: { x: number; y: number }; groups: NamedId[]
-    /** The group a new pin starts out being about. */ owner?: string; saved: (id?: string) => Promise<void>; close: () => void
+    /** The group whose version this is. Without one, it's the base. */ version?: NamedId; saved: (id?: string) => Promise<void>; /** Asks, and then deletes it. */ remove: () => void; close: () => void
   } = $props()
 
   const was = untrack(() => pin?.edit)
@@ -19,8 +19,8 @@
   let note = $state(was?.note ?? '')
   let size = $state<PinSize>(was?.size ?? 'medium')
   let color = $state(was?.color ?? '#c0392b')
-  let about = $state(untrack(() => was?.group ?? (pin ? '' : (owner ?? ''))) || '')
-  let all = $state(was?.knownToAll ?? false)
+  let about = $state(untrack(() => (version ? '' : was?.group)) ?? '')
+  let all = $state(untrack(() => (version ? !!pin?.knownBy?.includes(version.id) : (was?.knownToAll ?? false))))
   let shown = $state([...had])
   let article = $state.raw<NamedId>()
   let names = $state.raw<NamedId[]>([])
@@ -33,7 +33,7 @@
   const gone = $derived(!!about && !choices.length)
 
   onMount(async () => {
-    try { names = await api.names(); if (was?.article) article = names.find((n) => n.id === was.article) } catch (e) { error = (e as Error).message }
+    try { names = await api.names(version?.id); if (was?.article) article = names.find((n) => n.id === was.article) } catch (e) { error = (e as Error).message }
   })
   /** A pin with the same name as an article is nearly always about it. */
   function match() {
@@ -51,19 +51,14 @@
       const before = about && about !== (was?.group ?? '') ? [] : had
       const now = shown.filter((g) => choices.some((c) => c.id === g))
       const { id } = await api.savePin(map, pin?.id, { name, note, ...(was ? { x: was.x, y: was.y } : at), size, color, article: article?.id ?? null, group: about || null, knownToAll: !about && all },
-        now.filter((g) => !before.includes(g)), before.filter((g) => !now.includes(g)))
+        now.filter((g) => !before.includes(g)), before.filter((g) => !now.includes(g)), version?.id)
       await saved(id)
     } catch (x) { error = (x as Error).message; busy = false }
-  }
-  async function remove() {
-    if (!confirm(`Delete the pin ${pin!.name}?`)) return
-    busy = true
-    try { await api.deletePin(map, pin!.id); await saved() } catch (x) { error = (x as Error).message; busy = false }
   }
   const id = $props.id()
 </script>
 
-<Window title={pin ? 'Edit pin' : 'New pin'} kind="pinform" {close}>
+<Window title={(pin ? 'Edit pin' : 'New pin') + (version ? ` for ${version.name}` : '')} kind="pinform" {close}>
   {#if error}<div class="error" role="alert">{error}</div>{/if}
   <form id="{id}-f" onsubmit={save}>
     <div class="fields">
@@ -78,12 +73,12 @@
       {#each colors as [v, t] (v)}<label class="swatch"><input type="radio" bind:group={color} value={v} /><i style:background={v}></i>{t}</label>{/each}
       <label class="swatch">Other<input type="color" aria-label="Any other color" bind:value={color} /></label></fieldset>
     <div class="fields">
-      <label class="wide">Which group is it about?<select bind:value={about}><option value="">Every group</option>{#each groups as g (g.id)}<option value={g.id}>Only {g.name}</option>{/each}{#if gone}<option value={about}>A group that was deleted</option>{/if}</select></label>
-      <Access bind:all bind:groups={shown} {choices} had={had.filter((g) => choices.some((c) => c.id === g))} what="pin" some={!!about} />
+      {#if was?.group && !version}<label class="wide">Which group is it about?<select bind:value={about}><option value="">Every group</option>{#each groups as g (g.id)}<option value={g.id}>Only {g.name}</option>{/each}{#if gone}<option value={about}>A group that was deleted</option>{/if}</select></label>{/if}
+      <Access bind:all bind:groups={shown} {choices} had={had.filter((g) => choices.some((c) => c.id === g))} what="pin" some={!!about} only={version} />
     </div>
   </form>
   {#snippet footer()}
     <button class="save" form="{id}-f" disabled={busy}>{pin ? 'Save' : 'Add pin'}</button>
-    {#if pin}<button type="button" class="quiet" disabled={busy} onclick={remove}>Delete pin</button>{/if}
+    {#if pin}<button type="button" class="quiet" disabled={busy} onclick={remove}>{version ? 'Leave out' : 'Delete pin'}</button>{/if}
   {/snippet}
 </Window>

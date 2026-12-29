@@ -71,6 +71,10 @@ public sealed partial class Article
         if (i >= 0) _fields[i] = field; else _fields.Add(field);
     }
 
+    internal IReadOnlyList<KeyValuePair<string, JsonNode?>> Fields => _fields;
+    internal static Article From(string id, IEnumerable<KeyValuePair<string, JsonNode?>> fields, string body, string version = "") => new(id, [.. fields], body, version);
+    internal Article Copy() => new(Id, [.. _fields], Body, Version);
+
     public static Article Create(string id, string name, string type) =>
         new(id, [], "", "") { Name = name, Type = type, KnownToAll = false };
 

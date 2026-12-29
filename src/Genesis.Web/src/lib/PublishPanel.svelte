@@ -45,6 +45,8 @@
         {#if g.published && !(g.added.length + g.changed.length + g.removed.length)}<p>Up to date.</p>{/if}
         {#if g.added.length}<p><b>Will newly see:</b> {g.added.join(', ')}</p>{/if}
         {#if g.changed.length}<p><b>Edited since you published:</b> {g.changed.join(', ')}</p>{/if}
+        {#if g.fromBase.some((n) => [...g.added, ...g.changed].includes(n))}<p class="help">From the base, not from their own version: {g.fromBase.filter((n) => [...g.added, ...g.changed].includes(n)).join(', ')}</p>{/if}
+        {#if g.conflicts}<p>{g.conflicts} {g.conflicts === 1 ? 'place needs' : 'places need'} a decision between their version and the base. They keep theirs until then.</p>{/if}
         {#if g.removed.length}<p><b>Will disappear:</b> {g.removed.join(', ')}</p>{/if}
         {#if g.sources.length}<p><b>Will newly see these sources:</b> {g.sources.join('; ')}</p>{/if}
         {#if g.opens.length}<p><b>Will be able to open, from your books:</b> {g.opens.join('; ')}</p>{/if}

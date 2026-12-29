@@ -8,9 +8,11 @@ namespace Genesis.Core;
 
 /// <summary>What publishing would change for one group. Gaps are articles with a to-do
 /// cut out of text players can see. Blocked lists reasons it can't go out yet. Sources are book pages they'd newly be
-/// pointed to, and Opens are entries they'd newly be able to open.</summary>
+/// pointed to, and Opens are entries they'd newly be able to open. For a group with its own version, FromBase is what only the base
+/// changed, and Conflicts is how many places are waiting for a decision.</summary>
 public sealed record GroupPreview(string Id, string Name, string Link, int Articles, bool Published,
-    IReadOnlyList<string> Added, IReadOnlyList<string> Changed, IReadOnlyList<string> Removed, IReadOnlyList<string> Gaps, IReadOnlyList<string> Blocked, IReadOnlyList<string> Sources, IReadOnlyList<string> Opens);
+    IReadOnlyList<string> Added, IReadOnlyList<string> Changed, IReadOnlyList<string> Removed, IReadOnlyList<string> Gaps, IReadOnlyList<string> Blocked, IReadOnlyList<string> Sources, IReadOnlyList<string> Opens,
+    IReadOnlyList<string> FromBase, int Conflicts);
 
 /// <summary>
 /// Writes the player site: plain files, one folder per group, holding only what that group may read.
@@ -144,6 +146,8 @@ public sealed partial class Publisher(WorldStore store, string playerApp, string
             "  Content-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'\n");
         foreach (var f in Directory.EnumerateFiles(Path.Combine(playerApp, "assets"))) Copy(f, Path.Combine("assets", Path.GetFileName(f)));
 
+        foreach (var (name, text) in store.Rules?.Files(store.RuleSharing) ?? new Dictionary<string, string>()) Write(Path.Combine("rules", name), text);
+
         var html = PlayerPage("../assets/");
         foreach (var (group, book) in groups)
         {
@@ -180,8 +184,10 @@ public sealed partial class Publisher(WorldStore store, string playerApp, string
         var anchors = Anchors(book);
         string Links(string t) => AnchorPattern().Replace(t, m => $"](#{anchors.GetValueOrDefault(m.Groups[1].Value, "top")})");
         List<BookBlock> Fix(IReadOnlyList<BookBlock> blocks) => [.. blocks.Select(b => b with { Text = Links(b.Text), Rows = b.Rows?.Select(r => r with { Value = Links(r.Value) }).ToList() })];
+        // A chapter goes by what this group calls it, because the base's title could be a spoiler.
         var chapters = book.Chapters.Select(c => c with
         {
+            Slug = World.Slug(c.Title),
             Intro = Fix(c.Intro),
             Outro = Fix(c.Outro),
             Items = [.. c.Items.Select(i => i with
@@ -204,10 +210,30 @@ public sealed partial class Publisher(WorldStore store, string playerApp, string
         var before = Before(Path.Combine(output, group.Link, "book.json"));
         var (old, now) = (Texts(before), Texts(book));
         return new(group.Id, group.Name, group.Link, book.Chapters.Sum(c => c.Items.Count(i => !i.IsGroup)), before is not null,
-            [.. now.Keys.Where(k => !old.ContainsKey(k))], [.. now.Keys.Where(k => old.TryGetValue(k, out var t) && t != now[k])],
+            [.. now.Keys.Where(k => !old.ContainsKey(k))], [.. now.Keys.Where(k => old.TryGetValue(k, out var t) && t != now[k]), .. before is not null && Moved(before, book) ? ["The order of the book"] : (string[])[]],
             [.. old.Keys.Where(k => !now.ContainsKey(k))],
-            [.. world.Articles.Where(a => group.Knows(a) && ReadingFilter.HasGap(group, a)).Select(a => a.Name)], book.Problems,
-            [.. Cited(book).Except(Cited(before))], [.. Opened(book).Except(Opened(before))]);
+            [.. world.For(group).Articles.Where(a => group.Knows(a) && ReadingFilter.HasGap(group, a)).Select(a => a.Name)], book.Problems,
+            [.. Cited(book).Except(Cited(before))], [.. Opened(book).Except(Opened(before))], FromBase(world, group), world.For(group).Merges.Values.Sum(m => m.Conflicts));
+    }
+
+    /// <summary>True when what is in both books is in another order, or under another title.</summary>
+    private static bool Moved(Book before, Book now)
+    {
+        static List<(string Chapter, string Name)> Lines(Book b) => [.. b.Chapters.SelectMany(c => c.Items.Select(i => (c.Title, i.Name)))];
+        var (a, b) = (Lines(before), Lines(now));
+        var both = a.Select(x => x.Name).Intersect(b.Select(x => x.Name)).ToHashSet();
+        return !a.Where(x => both.Contains(x.Name)).SequenceEqual(b.Where(x => both.Contains(x.Name)));
+    }
+
+    private IReadOnlyList<string> FromBase(World world, Reader group)
+    {
+        if (!store.HasSnapshot || !world.Versions.TryGetValue(group.Id, out var now)) return [];
+        var sent = store.Snapshot.Load();
+        var then = sent.Versions.GetValueOrDefault(group.Id) ?? GroupVersion.None;
+        var text = Texts(PlayerBook(world, group));
+        // It would look the same without their latest changes, and different without the base's.
+        var (oldTheirs, oldBase) = (Texts(PlayerBook(world.WithVersion(group.Id, then), group)), Texts(PlayerBook(sent.With(world.Groups).WithVersion(group.Id, now), group)));
+        return [.. text.Where(t => oldTheirs.GetValueOrDefault(t.Key) == t.Value && oldBase.GetValueOrDefault(t.Key) != t.Value).Select(t => t.Key)];
     }
 
     /// <summary>
@@ -232,7 +258,7 @@ public sealed partial class Publisher(WorldStore store, string playerApp, string
 
     private static IEnumerable<string> Cited(Book? book) =>
         book is null ? [] : BookBuilder.PlayerTexts(book.Chapters, book.Maps, []).SelectMany(Links.Marks).Select(m => $"{m.Book}, PDF p. {m.Page}").Distinct();
-    private static IEnumerable<string> Opened(Book? book) => (book?.Shared ?? []).Select(s => $"{s.Name} ({s.Book})").Distinct();
+    private static IEnumerable<string> Opened(Book? book) => (book?.Shared ?? []).Select(s => $"{s.Name} ({s.Book})").Concat((book?.Rules ?? []).Select(r => $"{r.Name} ({r.Edition} rules)")).Distinct();
 
     private static Dictionary<string, string> Texts(Book? book)
     {
