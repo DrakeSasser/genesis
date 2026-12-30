@@ -8,6 +8,7 @@
   import { rules } from './rules.svelte'
   import TextBox from './TextBox.svelte'
   import { tip } from './tip'
+  import { whose } from './words'
 
   let { panel, book, version, canSend = false, dirty = $bindable(), saved, sent, add, remove, close }: {
     panel: Panel; book: Book; dirty: boolean
@@ -41,7 +42,7 @@
       if (panel.kind === 'article') { article = await api.article(panel.id, version?.id); had = article.groups }
       else if (panel.kind === 'chapter') chapter = await api.chapter(panel.slug, version?.id)
       else if (panel.kind === 'outline') outline = await api.outline(version?.id)
-      ;[names, types] = await Promise.all([api.names(version?.id), api.types()])
+      ;[names, types] = await Promise.all([api.names(version?.id), api.types().then((all) => all.map((t) => t.name))])
       clean = now
       if (panel.kind === 'article' && panel.fresh) { await tick(); form.querySelector('textarea')?.focus({ preventScroll: true }) }
     } catch (e) { error = (e as Error).message }
@@ -143,7 +144,7 @@
     <TextBox bind:this={box} bind:value={chapter[which]} names={names.map((n) => n.name)} refs={refs.names} label="Chapter {which}" />
     <BookLinks bind:text={chapter[which]} />
   {:else if outline}
-    {#if version}<p class="help">This is the order of {version.name}'s book. Whatever you don't move here keeps following the base.</p>{/if}
+    {#if version}<p class="help">This is the order of {whose(version.name)} book. Whatever you don't move here keeps following the base.</p>{/if}
     <p class="help"><b># Title</b> starts a chapter. <b>= Title</b> is a heading inside it. Every other line is an article's name. Indent two spaces to nest. Move lines to reorder the book.</p>
     <TextBox bind:value={outline.text} names={[]} label="Outline" />
   {/if}
@@ -154,7 +155,7 @@
     {#if article}
       {#if version && canSend && article.knownToAll}<button type="button" class="quiet" disabled={busy} onclick={() => save(true)} {@attach tip(`Saves, and sends only this article to ${version.name} right away`)}>Save and send now</button>{/if}
       <button type="button" class="quiet" onclick={() => add({ id: article!.id, name: article!.name })}>New article after this</button>
-      <button type="button" class="quiet" onclick={() => remove({ id: article!.id, name: article!.name })} {@attach tip(version ? `Takes it out of ${version.name}'s story. Other groups keep it` : 'Deletes it from the base. You see who it affects first')}>{version ? 'Leave out' : 'Delete'}</button>
+      <button type="button" class="quiet" onclick={() => remove({ id: article!.id, name: article!.name })} {@attach tip(version ? `Takes it out of ${whose(version.name)} story. Other groups keep it` : 'Deletes it from the base. You see who it affects first')}>{version ? 'Leave out' : 'Delete'}</button>
     {/if}
   </footer>
 </form>

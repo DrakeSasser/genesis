@@ -26,7 +26,7 @@ There are no accounts or roles. The two are separate programs with separate data
 ### Rules that settle arguments
 
 1. Creating an article needs a name and a type. Nothing else is ever required.
-2. Article types are fixed in code. Adding one is a code change.
+2. Every world has the same built-in article types, so code may go by them. The DM can add others, which only sort their notes: nothing may depend on one of those.
 3. DM-only text is removed before a player file is written. Hiding it in the browser does not count.
 4. When visibility is unclear, or a marker is broken, treat the text as DM-only.
 5. The files in `world/` are the only copy that matters. Everything else can be rebuilt.
@@ -86,6 +86,7 @@ Text always moves in this order: **files, then the filter, then assembly, then t
 | `GroupPage.cs` | Gathers a group's page, and keeps the notes on it |
 | `Outline.cs` | Reads and edits the outline text |
 | `BookBuilder.cs` | Assembles a book from readable articles, smooths the joins, and checks for secret names |
+| `Types.cs` | The list of article types, and changing it. Part of `WorldStore` |
 | `WorldStore.cs` | The only code that reads and writes `world/`. `Groups.cs`, `Snapshot.cs` and parts of `Beats.cs`, `Comments.cs` and `Todos.cs` are more of the same class |
 | `Groups.cs` | Player groups and what each has learned |
 | `Snapshot.cs` | The copy of the world as last published |
@@ -121,7 +122,7 @@ Text always moves in this order: **files, then the filter, then assembly, then t
 | `GroupPage.svelte`, `VersionPage.svelte`, `words.ts` | The page about one group, the list of what is different on it, and marking the words that differ |
 | `VersionChip.svelte` | The small buttons that say something is a group's own version |
 | `RevealPanel.svelte`, `PublishPanel.svelte` | Reveal, and the Publish window |
-| `SettingsWindow.svelte`, `GroupSettings.svelte`, `SiteSettings.svelte` | Settings: groups and their links, Cloudflare and comments |
+| `SettingsWindow.svelte`, `GroupSettings.svelte`, `TypeSettings.svelte`, `SiteSettings.svelte` | Settings: groups and their links, article types, Cloudflare and comments |
 | `Window.svelte` | The frame every window uses |
 | `Access.svelte` | The checkboxes for who can see an article |
 | `BeatsPage.svelte`, `BeatEditor.svelte`, `PickArticle.svelte` | Story beats, and choosing an article by name |
@@ -168,14 +169,20 @@ Text always moves in this order: **files, then the filter, then assembly, then t
 | `maps.json` | Maps, and their pins |
 | `maps/` | Map pictures and videos, named by their contents, so one never changes |
 | `images/` | `cover.svg` is for everyone, `cover-dm.svg` for the DM |
-| `world.json` | The title |
+| `world.json` | The title, and any article types the DM added |
 | `rules.json` | Whether players can look up creatures and magic items. Missing until it is first changed |
 | `site.json` | The Cloudflare project's name and address, the comment database, and the key to it |
 | `.published/` | The world as last published |
 
 An article's id is its path, such as `person/captain-vey`. It stays the same when the article is renamed, and is never sent to players. Every save is written beside the file and swapped in, so a crash can't leave half a file.
 
-**Types:** place, person, faction, species, term, plot, scene, event, deity, item, monster, homebrew, session, overview.
+**Types:** place, person, faction, species, term, plot, scene, event, deity, item, monster, homebrew, session and overview are built in. They can't be renamed or removed, so features can rely on them. **Settings**, then **Article types**, adds others, and renames and removes those. They are listed in `world.json` as `types`.
+
+- Renaming or removing one changes the `type` line of every article that has it, in the base and in every group's version, so it is never a difference to decide about. Removing one that is in use asks what its articles become.
+- **The files don't move.** An article's id is its folder and file name, and reveals, versions, story beats, pins and comments go by it. Only new articles use the new folder name.
+- Only `term` does anything today: the book always writes a term with its name in the same line.
+- `map`, `pin`, `beat`, `chapter` and `order` can't be types: versions use those words for other things. Nor can names that Windows doesn't allow for a folder.
+- A type typed by hand in a file is listed too, for as long as something has it.
 
 | Field | Meaning |
 |---|---|
@@ -608,6 +615,7 @@ Examples use the Curse of Strahd setting with our own text. The player half must
 | Creatures and magic items for players | Off, and the DM can open single ones | Reading a stat block spoils a fight |
 | Rules links | Any kind works with `[[rule:…]]`, and players can open plain ones | One thing to remember, and the rules aren't secret |
 | Packages | None in .NET, few in the front end. `pdf.js` is the largest, and only the DM's page has it | Light, and little to keep updated |
+| Article types | A built-in set that never changes, and any the DM adds | Features can rely on the built-in ones, and nobody is stuck with only those |
 | Browser tests | In Python, on an invented world, run by GitHub on every push | They were already written that way. Only a computer that runs them needs Python |
 
 ## 11. Known limits
@@ -657,6 +665,7 @@ One check makes sure no name from the real world has slipped into the code, docs
 | `maps.py`, `dice.py` | Maps and dice, with touch |
 | `references.py`, `sources.py`, `rules.py` | The DM's books, sharing from them, and the free rules |
 | `publishing.py`, `live_site.py`, `comments.py` | A new copy of Genesis, the player site, and the comment service |
+| `article_types.py` | Adding, renaming and removing types |
 | `contents.py`, `layout.py`, `display.py`, `colors.py`, `help_page.py` | Finding your way, small screens, large text, and the keyboard |
 
 `run.py` runs them and `kit.py` is what they share. `candlewick/` is an invented world of 46 articles, for tests that need a full book. Books and map pictures are made while the tests run. `cloudflare_api.py` and `wrangler_stand_in.py` stand in for Cloudflare, so no test can reach a real account. The comment service itself is the real one, run by Cloudflare's own tool on the same computer.
@@ -700,6 +709,8 @@ Refer to a rule with a link instead of pasting its text. Pasted text goes stale:
 New spells, feats, species, subclasses and house rules are **Homebrew** entries. They appear in search beside the official rules, with a label. If a house rule fills in `changes rule`, the official rule's card shows a notice linking to it, so nobody reads the old version by mistake.
 
 ### 14.2 Extra fields for each type
+
+These go with the built-in types, which can't be renamed. A type the DM added would have none, unless it could borrow them from a built-in one.
 
 All optional. Fields marked (DM) would be DM-only unless switched.
 

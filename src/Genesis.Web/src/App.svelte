@@ -39,6 +39,7 @@
   import { hold, measureBar, place } from './lib/place'
   import { load } from './lib/theme'
   import { tip, tips } from './lib/tip'
+  import { whose } from './lib/words'
 
   let book = $state.raw<Book>()
   let error = $state('')
@@ -231,8 +232,14 @@
 
   const leave = () => !dirty || confirm('Leave without saving your changes?')
   const leaveNotes = () => !noting || confirm('Leave without saving your notes?')
-  function open(p: Panel) {
+  /** Beside the page that's open. The outline and the to-dos are about the book, and a map leaves no room beside it, so those go to the book first. */
+  async function open(p: Panel) {
     if (!leave()) return
+    if (page === 'maps' || (page !== 'book' && (p.kind === 'outline' || p.kind === 'todos'))) {
+      if (!leaveNotes()) return
+      noting = false
+      await show('book')
+    }
     const clicked = document.activeElement
     const back = hold(clicked?.closest('main') ? clicked : true)
     panel = p; opened++; dirty = false
@@ -300,7 +307,7 @@
     if (!version) { deleting = a; return }
     let own: boolean, stamp: string
     try { ({ own, version: stamp } = await api.deleteEffects(a.id, version.id)) } catch (e) { alert((e as Error).message); return }
-    if (!confirm(own ? `Delete ${a.name}? Only ${version.name} have it, so it will be gone.` : `Leave ${a.name} out of ${version.name}'s story? ${a.id.startsWith('beat/') ? '' : 'Players lose it when you next publish. '}You can bring it back on the group page.`)) return
+    if (!confirm(own ? `Delete ${a.name}? Only ${version.name} have it, so it will be gone.` : `Leave ${a.name} out of ${whose(version.name)} story? ${a.id.startsWith('beat/') ? '' : 'Players lose it when you next publish. '}You can bring it back on the group page.`)) return
     try { await api.leaveOut(version.id, { article: a.id, version: stamp }); if (panel?.kind !== 'comments') panel = undefined; dirty = false; await saved() } catch (e) { alert((e as Error).message) }
   }
 
@@ -465,11 +472,11 @@
           {#if group}<button class="sq" aria-label="New article for {group.name}" onclick={newHere} {@attach tip(`Write something new that only ${group.name} have`)}><Icon name="plus" /></button>{/if}
           <button class="add" onclick={() => { publishing = true; refresh() }} {@attach tip('Send your edits to players. You see what will change first')}>Publish{#if edits} <span class="count">{edits}<span class="sr"> {edits === 1 ? 'change' : 'changes'}</span></span>{/if}</button>
         {/if}
-        <button class="sq gear" aria-label="Settings" onclick={() => (settings = 'display')} {@attach tip('Settings: display, groups, player site and help')}><Icon name="gear" /></button>
+        <button class="sq gear" aria-label="Settings" onclick={() => (settings = 'display')} {@attach tip('Settings: display, groups, article types, player site and help')}><Icon name="gear" /></button>
       </div>
     </div>
 
-    {#if version && mode === 'build'}<div class="whose" role="status"><span>You're changing <b>{version.name}'s version</b>. The base and other groups stay as they are.</span><button type="button" onclick={() => write('')}>Back to the base</button></div>{/if}
+    {#if version && mode === 'build'}<div class="whose" role="status"><span>You're changing <b>{whose(version.name)} version</b>. The base and other groups stay as they are.</span><button type="button" onclick={() => write('')}>Back to the base</button></div>{/if}
     {#if book.problems.length && mode === 'build'}
       <details class="problems">
         <summary>{book.problems.length} to check</summary>

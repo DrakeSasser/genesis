@@ -1,3 +1,6 @@
+/** "Ismark's", and "The Regulars'", for a name the DM chose. */
+export const whose = (name: string) => name + (/s$/i.test(name) ? "'" : "'s")
+
 /** The words of two texts, marked where they differ, for showing them side by side. */
 export interface Piece { text: string; changed: boolean }
 

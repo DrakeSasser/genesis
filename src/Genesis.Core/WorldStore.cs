@@ -18,9 +18,6 @@ public sealed class InvalidEditException(string message) : Exception(message);
 /// <param name="live">For a published copy: the world it is of, whose settings it follows.</param>
 public sealed partial class WorldStore(string root, ISources? sources = null, bool published = false, RuleBook? rules = null, string? live = null)
 {
-    public static readonly string[] Types =
-        ["place", "person", "faction", "species", "term", "plot", "scene", "event", "deity", "item", "monster", "homebrew", "session", "overview"];
-
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
     private static readonly UTF8Encoding Utf8 = new(false);
     private readonly Lock _lock = new();
@@ -31,7 +28,7 @@ public sealed partial class WorldStore(string root, ISources? sources = null, bo
     private string OutlinePath => Path.Combine(root, "outline.txt");
     public string ImagesDir => Path.Combine(root, "images");
 
-    private sealed record WorldFile(string Title);
+    private sealed record WorldFile(string Title, string[]? Types = null);
     private sealed record GroupFile(string Id, string Name, string[] Articles, string[] Parts, string? Link = null, Learned[]? Learned = null, string[]? Pending = null, Reached[]? Reached = null, string? Key = null, Dictionary<string, Spot>? Markers = null);
 
     public World Load()
@@ -84,8 +81,7 @@ public sealed partial class WorldStore(string root, ISources? sources = null, bo
 
     private string ReadTitle()
     {
-        var path = Path.Combine(root, "world.json");
-        return File.Exists(path) ? JsonSerializer.Deserialize<WorldFile>(File.ReadAllText(path), Json)!.Title : "Untitled world";
+        return File.Exists(WorldPath) ? JsonSerializer.Deserialize<WorldFile>(File.ReadAllText(WorldPath), Json)!.Title : "Untitled world";
     }
 
     /// <param name="reference">Null leaves it as it is. Empty removes it.</param>
@@ -208,11 +204,6 @@ public sealed partial class WorldStore(string root, ISources? sources = null, bo
             throw new InvalidEditException("Names can't contain [ ] { } or |, or start with # or =.");
         if (world.Find(name) is { } other && other.Id != self?.Id) throw new InvalidEditException($"\"{other.Name}\" already uses that name.");
         return name;
-    }
-
-    private static void CheckType(string type)
-    {
-        if (!Types.Contains(type)) throw new InvalidEditException($"Unknown article type: {type}");
     }
 
     private static void CheckVersion(string current, string given)

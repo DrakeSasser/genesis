@@ -2,7 +2,7 @@
   import { untrack } from 'svelte'
   import { api, type ChangedPart, type NamedId, type Paragraph, type VersionChange } from './api'
   import { tip } from './tip'
-  import { compareWords } from './words'
+  import { compareWords, whose } from './words'
 
   // Everything that is different for one group, next to the base. Nothing here reaches players until a publish.
   let { group, first, edit, go, changed }: {
@@ -36,10 +36,10 @@
   }
   const step = (c: VersionChange, rest: { part?: string; useBase?: boolean } = {}) => ({ article: c.id, version: c.version, part: rest.part, useBase: rest.useBase ?? false })
   function back(c: VersionChange) {
-    if (confirm(`${moved(c) ? `Put ${c.name.toLowerCase()} back the way the base has it? What only ${group.name} have stays.` : `Drop ${group.name}'s changes to ${c.name}, and follow the base again?`}`)) run(() => api.backToBase(group.id, step(c)), `${c.name} follows the base again`)
+    if (confirm(`${moved(c) ? `Put ${c.name.toLowerCase()} back the way the base has it? What only ${group.name} have stays.` : `Drop ${whose(group.name)} changes to ${c.name}, and follow the base again?`}`)) run(() => api.backToBase(group.id, step(c)), `${c.name} follows the base again`)
   }
   function toBase(c: VersionChange) {
-    if (confirm(moved(c) ? `Use ${group.name}'s order in the base? Every group that hasn't moved the same things gets it.` : c.kind === 'own' ? `Add ${c.name} to the base? Other groups won't see it until you show it to them.` : `Make this the base version of ${c.name}? Every group that hasn't changed the same parts gets it when you next publish.`))
+    if (confirm(moved(c) ? `Use ${whose(group.name)} order in the base? Every group that hasn't moved the same things gets it.` : c.kind === 'own' ? `Add ${c.name} to the base? Other groups won't see it until you show it to them.` : `Make this the base version of ${c.name}? Every group that hasn't changed the same parts gets it when you next publish.`))
       run(() => api.moveToBase(group.id, step(c)), `${c.name} is in the base now`)
   }
   function remove(c: VersionChange) {

@@ -65,7 +65,7 @@ public static partial class BookBuilder
                 var leaf = i + 1 == keep.Count || keep[i + 1].Node.Depth <= n.Node.Depth;
                 var blocks = Smooth(a.Blocks, world, readable, reader, a.Id);
                 var lead = a.Id == "overview/introduction";
-                var runIn = leaf && !lead && a.Facts.Count == 0 && (a.Type == "term" || a.WordCount < RunInWords)
+                var runIn = leaf && !lead && a.Facts.Count == 0 && (a.Type == WorldStore.Term || a.WordCount < RunInWords)
                     && (blocks.Count == 0 || blocks[0].Kind == "text" && !ListOrHeadingPattern().IsMatch(blocks[0].Text));
                 if (!reader.IsDm && n.Article is { ShowReference: true, Reference: { } from } && Sourced(world, from, "") is { } mark) blocks.Add(new("source", mark));
                 return new BookItem(a.Id, Anchor(a.Id), a.Name, n.Node.Depth, false, runIn, lead, a.WordCount,

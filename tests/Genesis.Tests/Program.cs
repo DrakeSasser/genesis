@@ -1290,6 +1290,99 @@ Check("Nothing that either side hides comes out visible, whatever the edits", _ 
     }
 });
 
+Check("Article types: the built-in ones are always there, and others can be added", w =>
+{
+    var file = Path.Combine(w.Root, "world.json");
+    string Added() => string.Join(",", w.Store.Types().Where(t => !t.BuiltIn).Select(t => t.Name));
+    Equal(string.Join(",", WorldStore.BuiltInTypes), string.Join(",", w.Store.Types().Select(t => t.Name)));
+    foreach (var t in WorldStore.BuiltInTypes)
+    {
+        Throws<InvalidEditException>(() => w.Store.RenameType(t, "other"));
+        Throws<InvalidEditException>(() => w.Store.RemoveType(t, "place"));
+        Throws<InvalidEditException>(() => w.Store.AddType(t.ToUpperInvariant()));
+    }
+    w.Store.AddType("  Magic shop ");
+    Equal("Magic shop", Added());
+    Equal("Saltmere", w.Store.Load().Title, "the title stays");
+    Equal("magic-shop/the-odd-jar", w.Store.CreateArticle("The Odd Jar", "Magic shop", null, w.Store.Load().Outline[0].Title).Id);
+    foreach (var bad in new[] { "", "  ", "magic SHOP", "map", "Beat", "chapters", "con", "a/b", "../up", "!?", new string('x', 41) }) Throws<InvalidEditException>(() => w.Store.AddType(bad));
+    Throws<InvalidEditException>(() => w.Store.CreateArticle("Lost", "nonsense", null, null));
+    // Whatever the file says, the built-in ones can't go missing.
+    File.WriteAllText(file, """{ "title": "Saltmere", "types": ["person", "vehicle"] }""");
+    Equal(WorldStore.BuiltInTypes.Length + 2, w.Store.Types().Count);
+    Equal("vehicle,Magic shop", Added());
+    w.Store.RemoveType("vehicle", null);
+    w.Store.RemoveType("Magic shop", "item");
+    Lacks(File.ReadAllText(file), "types");
+});
+
+Check("Article types: renaming one changes its articles and nothing else", w =>
+{
+    w.Store.AddType("villager"); w.Store.AddType("last");
+    foreach (var p in w.Store.Load().Articles.Where(a => a.Type == "person")) w.Store.SaveArticle(p.Id, p.Name, "villager", p.KnownToAll, p.Body, p.Version);
+    var before = w.Store.Load();
+    var people = before.Articles.Where(a => a.Type == "villager").Select(a => a.Id).ToList();
+    True(people.Count > 0, "there are some");
+    string Pages(World x) => string.Join("\n", x.Groups.Select(g => JsonSerializer.Serialize(BookBuilder.Build(x.For(g), g))));
+    var pages = Pages(before);
+    w.Store.RenameType("villager", "NPC");
+    var after = w.Store.Load();
+    Equal(string.Join(",", people), string.Join(",", after.Articles.Where(a => a.Type == "NPC").Select(a => a.Id)), "the same files, in the same folders");
+    Equal("last", w.Store.Types()[^1].Name, "keeps its place in the list");
+    Equal(string.Join("|", before.Articles.Select(a => a.Name + a.Body)), string.Join("|", after.Articles.Select(a => a.Name + a.Body)));
+    Equal(pages, Pages(after), "players' pages");
+    Lacks(pages, "\"villager\"");
+    w.Store.RenameType("NPC", "npc");
+    Throws<InvalidEditException>(() => w.Store.RenameType("npc", "place"));
+    Throws<InvalidEditException>(() => w.Store.RenameType("villager", "people"));
+});
+
+Check("Article types: removing one asks what its articles become", w =>
+{
+    w.Store.AddType("villager"); w.Store.AddType("spare");
+    var a = w.Store.Load().Articles.First(x => x.Type == "person");
+    w.Store.SaveArticle(a.Id, a.Name, "villager", a.KnownToAll, a.Body, a.Version);
+    foreach (var to in new[] { null, "", "villager", "nonsense" }) Throws<InvalidEditException>(() => w.Store.RemoveType("villager", to));
+    Equal(1, w.Store.Types().Single(t => t.Name == "villager").Used, "nothing changed yet");
+    w.Store.RemoveType("villager", "faction");
+    Equal("faction", w.Store.Load().ById(a.Id)!.Type);
+    w.Store.RemoveType("spare", null);
+    True(w.Store.Types().All(t => t.BuiltIn), "both are gone");
+});
+
+Check("Article types: a group's versions follow, with nothing to decide", w =>
+{
+    w.Store.AddType("villager");
+    var a = w.Store.Load().Articles.First(x => x.Type == "person");
+    a = w.Store.SaveArticle(a.Id, a.Name, "villager", a.KnownToAll, a.Body, a.Version);
+    var g = w.Store.Load().Groups[0].Id;
+    w.Store.SaveVersion(g, a.Id, a.Name, a.Type, true, a.Body + "\n\nOnly for them.", WorldStore.VersionOf(w.Store.Load(), g, a.Id));
+    var own = w.Store.CreateOwn(g, "Their Friend", "villager", null, w.Store.Load().Outline[0].Title, true);
+    Equal(2, w.Store.Types().Single(t => t.Name == "villager").Used, "counts each article once");
+    w.Store.RenameType("villager", "npc");
+    var changes = WorldStore.Changes(w.Store.Load(), g);
+    Equal(0, changes.Sum(c => c.Conflicts));
+    True(changes.All(c => c.Parts.All(p => p.Label is null)), "the type isn't a difference");
+    Equal("npc", w.Store.Load().Versions[g].Articles[own].Theirs.Type);
+    // A version that differs only in its type goes away when the types become one.
+    var b = w.Store.Load().Articles.First(x => x.Type == "place");
+    w.Store.SaveVersion(g, b.Id, b.Name, "npc", w.Store.Load().Groups[0].Knows(b), b.Body, WorldStore.VersionOf(w.Store.Load(), g, b.Id));
+    True(w.Store.Load().Versions[g].Articles.ContainsKey(b.Id), "has its own type");
+    w.Store.RemoveType("npc", "place");
+    True(!w.Store.Load().Versions[g].Articles.ContainsKey(b.Id), "follows the base again");
+});
+
+Check("Article types: one typed by hand in a file can still be saved", w =>
+{
+    var a = w.Store.Load().Articles.First(x => x.Type == "person");
+    var path = Path.Combine(w.Root, "articles", a.Id + ".md");
+    File.WriteAllText(path, File.ReadAllText(path).Replace("\"person\"", "\"rumor\"").Replace("type: person", "type: rumor"));
+    var now = w.Store.Load().ById(a.Id)!;
+    Equal("rumor", now.Type);
+    w.Store.SaveArticle(now.Id, now.Name, now.Type, now.KnownToAll, now.Body + "\n\nMore.", now.Version);
+    Equal(1, w.Store.Types().Single(t => t.Name == "rumor").Used);
+});
+
 Check("The spec lists every source file", _ =>
 {
     var spec = File.ReadAllText(Path.Combine(repo, "docs/SPEC.md"));

@@ -102,8 +102,8 @@ public sealed partial class WorldStore
 
     private static string NewArticleId(World world, string type, string slug)
     {
-        var id = $"{type}/{slug}";
-        for (var n = 2; world.Anywhere(id) is not null; n++) id = $"{type}/{slug}-{n}";
+        var id = $"{World.Slug(type)}/{slug}";
+        for (var n = 2; world.Anywhere(id) is not null; n++) id = $"{World.Slug(type)}/{slug}-{n}";
         return id;
     }
 

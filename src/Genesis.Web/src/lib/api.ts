@@ -16,6 +16,8 @@ export interface Paragraph { kind: 'text' | 'dm' | 'hook' | 'read-aloud'; text: 
 /** A difference between the base and a group's version. It has an id if both changed it and it needs a decision. */
 export interface ChangedPart { id: string | null; label: string | null; held: boolean; base: Paragraph[]; theirs: Paragraph[] }
 export interface VersionChange { id: string; name: string; baseName: string; kind: 'changed' | 'own' | 'dropped' | 'orphan'; type: string; known: boolean; conflicts: number; same: number; version: string; parts: ChangedPart[]; /** For a pin, the map it is on. */ where?: string | null }
+/** `used` is how many articles have it. `builtIn` ones are in every world, and can't be changed. */
+export interface ArticleType { name: string; used: number; builtIn: boolean }
 export interface VersionCount { id: string; changes: number; conflicts: number }
 export interface DeleteEffect { id: string; name: string; has: 'changed' | 'learned' | 'reached' }
 export interface GroupEvent { when: string; what: 'beat' | 'article' | 'part' | 'map' | 'pin'; name: string; id: string | null; text: string | null }
@@ -141,7 +143,11 @@ export const api = {
   /** With a group, that group's version. Without one, the base. The same goes for the others here that take a group. */
   book: (group?: string) => call<Book>('GET', 'book' + of(group)),
   names: (group?: string) => call<NamedId[]>('GET', 'names' + of(group)),
-  types: () => call<string[]>('GET', 'types'),
+  types: () => call<ArticleType[]>('GET', 'types'),
+  addType: (name: string) => call<ArticleType[]>('POST', 'types', { name }),
+  renameType: (name: string, to: string) => call<ArticleType[]>('PUT', 'types', { name, to }),
+  /** `to` is what its articles become, if there are any. */
+  removeType: (name: string, to?: string) => call<ArticleType[]>('POST', 'types/remove', { name, to }),
   article: (id: string, group?: string) => call<Article>('GET', 'articles/' + id + of(group)),
   /** `had` is who could see it when it was opened. */
   saveArticle: ({ groups, ...a }: Article, had: string[]) =>

@@ -54,7 +54,11 @@ var api = app.MapGroup("/api");
 api.MapGet("/book", (WorldStore store, string? group) => BookBuilder.Build(In(store.Load(), group), Reader.Dm));
 
 api.MapGet("/names", (WorldStore store, string? group) => In(store.Load(), group).Articles.Select(a => new NamedId(a.Id, a.Name)));
-api.MapGet("/types", () => WorldStore.Types);
+// Every change answers with the new list.
+api.MapGet("/types", (WorldStore store) => store.Types());
+api.MapPost("/types", (WorldStore store, TypeName t) => { store.AddType(t.Name); return store.Types(); });
+api.MapPut("/types", (WorldStore store, TypeStep t) => { store.RenameType(t.Name, t.To ?? ""); return store.Types(); });
+api.MapPost("/types/remove", (WorldStore store, TypeStep t) => { store.RemoveType(t.Name, t.To); return store.Types(); });
 
 api.MapGet("/articles/{**id}", (WorldStore store, string id, string? group) => ArticleDto.From(store.Load(), id, group));
 api.MapPut("/articles/{**id}", (WorldStore store, Revealer r, LiveSite site, string id, string? group, ArticleSave a) =>
@@ -370,6 +374,9 @@ internal sealed record BeatMove(int To);
 internal sealed record BeatGroup(string Group);
 internal sealed record FillRequest(string Text, string With, List<TodoRef> Places);
 
+internal sealed record TypeName(string Name);
+/// <param name="To">Its new name, or what its articles become when it is removed.</param>
+internal sealed record TypeStep(string Name, string? To);
 internal sealed record NewArticle(string Name, string Type, string? After, string? Chapter, bool KnownToAll, List<string> Groups);
 
 /// <param name="Groups">The groups that can see it, besides any that can because everyone does.</param>

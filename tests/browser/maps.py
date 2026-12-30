@@ -326,8 +326,27 @@ try:
         pv.locator('.bar button', has_text='Maps').click()
         pv.wait_for_timeout(500)
         ok(f'player view shows the map {[x for x in bad if "favicon" not in x][:2]}', pv.locator('.picture img').evaluate('e=>e.naturalWidth') == 4096)
-        # moving maps
+        # what opens beside the book goes to the book first
+        def beside(what, start):
+            if pg.locator('.bar button', has_text=start).get_attribute('aria-pressed') != 'true':
+                bar(start)
+            ok(f'{what}: {start} is open first', pg.locator('.bar button', has_text=start).get_attribute('aria-pressed') == 'true')
+            bar(what)
+            w(500)
+            x = pg.locator('.view > .editor, .view > aside, .view > section, .view > form').last.bounding_box()
+            seen = pg.locator('.bar button[aria-pressed=true]', has_text=start).count() == 0 and pg.locator('main:has(article)').is_visible() and x and x['y'] < 400 and x['x'] < 1400
+            ok(f'{what} from {start} is on screen, beside the book', seen, x)
+            pg.keyboard.press('Escape')
+            pg.locator('.view > :last-child button', has_text=re.compile('^(Close|Cancel)$')).first.click()
+            w()
+
+        beside('Comments', 'Maps')
         mode('Build')
+        for start in ('Maps', 'References', 'Story beats'):
+            for what in ('Outline', 'To-dos'):
+                beside(what, start)
+        # moving maps
+        bar('Maps')
         for f, vid in (('storm.webm', True), ('sea.gif', False), ('sea.webp', False)):
             pg.locator('.mapbar button', has_text='New map').click()
             pick(f)

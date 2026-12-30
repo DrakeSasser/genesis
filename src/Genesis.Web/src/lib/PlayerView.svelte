@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import type { GroupPreview } from './api'
+  import { whose } from './words'
 
   let { groups, start, published, close }: { groups: GroupPreview[]; /** The group to open on. */ start?: string; published: boolean; close: () => void } = $props()
 
@@ -36,6 +37,6 @@
   {#if when === 'next' && g.blocked.length}<p class="say">This can't be published yet. {g.blocked.join('. ')}.</p>
   {:else if !published}<p class="say">You haven't published yet, so players have nothing. This is what they would get.</p>{/if}
   <div class={['stage', size]}>
-    {#key group + when}<iframe title="{g.name}'s page" src="{site}/preview/{encodeURIComponent(group)}/{when}/"></iframe>{/key}
+    {#key group + when}<iframe title="{whose(g.name)} page" src="{site}/preview/{encodeURIComponent(group)}/{when}/"></iframe>{/key}
   </div>
 </dialog>

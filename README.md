@@ -48,7 +48,7 @@ To work on the front end with live reload: run `start.cmd`, then `npm run dev` i
 | `comments.json` | Your own comments, and a copy of players' |
 | `beats.json` | The story beats, in order |
 | `maps.json`, `maps/` | Maps and their pins, and their pictures |
-| `world.json` | The book's title |
+| `world.json` | The book's title, and any article types you added |
 | `site.json` | The player site's address, and the key to its comments. Keep it private |
 | `rules.json` | Whether players can look up creatures and magic items |
 | `images/` | Pictures. `cover.svg` is for everyone, `cover-dm.svg` for the DM |

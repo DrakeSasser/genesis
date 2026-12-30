@@ -22,7 +22,7 @@
   const groups = $derived(book.readers.filter((r) => r.id !== 'dm'))
   const id = $props.id()
 
-  onMount(async () => { try { types = await api.types() } catch (e) { error = (e as Error).message } })
+  onMount(async () => { try { types = (await api.types()).map((t) => t.name); if (!types.includes(type)) type = types[0] } catch (e) { error = (e as Error).message } })
 
   async function create(e: SubmitEvent) {
     e.preventDefault()

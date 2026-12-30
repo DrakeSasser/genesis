@@ -42,7 +42,7 @@ The Count has come to the window every night, and she has started to answer him.
     <tbody>
       <tr><th scope="row">Build</th><td>Writing your world</td><td>New articles, the base or one group's version, the outline, maps, story beats, your books, to-dos, and <b>Edit</b> on every article</td></tr>
       <tr><th scope="row">Play</th><td>Running a session, and looking after your groups</td><td>The group's page, maps, marking story beats, your books, comments, the player view, publishing, and <b>Reveal</b> on every article</td></tr>
-      <tr><th scope="row"><span class="inline-icon"><Icon name="gear" /></span> Settings</th><td>Things you rarely change</td><td>Display, groups and their links, the player site, and this page</td></tr>
+      <tr><th scope="row"><span class="inline-icon"><Icon name="gear" /></span> Settings</th><td>Things you rarely change</td><td>Display, groups and their links, article types, the player site, and this page</td></tr>
     </tbody>
   </table></div>
   <p>Switching between Build and Play keeps your place in the book.</p>
@@ -51,7 +51,7 @@ The Count has come to the window every night, and she has started to answer him.
 <section id="help-write">
   <h2>Writing</h2>
   <ol>
-    <li>In <b>Build</b>, choose <b>New article</b>. Give it a name, a type and a chapter.</li>
+    <li>In <b>Build</b>, choose <b>New article</b>. Give it a name, a type and a chapter. Types are for sorting your own notes. If none of the built-in ones fit, add your own in <b>Settings</b>, then <b>Article types</b>.</li>
     <li>Choose <b>who can see it</b>. Leave it alone and only you can.</li>
     <li>Write. The buttons above the text add DM-only parts, links and to-dos for you.</li>
     <li>Save with <b>Ctrl+S</b>. The book updates beside you.</li>

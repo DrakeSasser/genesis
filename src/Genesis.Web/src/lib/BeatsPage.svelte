@@ -4,6 +4,7 @@
   import Icon from './Icon.svelte'
   import { tip } from './tip'
   import VersionChip from './VersionChip.svelte'
+  import { whose } from './words'
 
   let { beats, mode, groups, group, version, changes, showVersion, reach, edit, add, go, changed }: {
     beats: Beat[]; /** Build is for planning beats. Play is for reaching them, and shows only the group at the table. */ mode: Mode
@@ -59,7 +60,7 @@
   <h1>Story beats</h1>
   {#if mode === 'build'}<button type="button" class="save" onclick={add} {@attach tip('Plan a moment when the party learns something')}>New beat</button>{/if}
 </header>
-{#if mode === 'build'}<p class="help">The moments when the party learns something, in the order you expect them. {#if version}These are {version.name}'s. What you don't change here follows the base.{:else}Plan them here, then use them in <b>Play</b>.{/if}</p>
+{#if mode === 'build'}<p class="help">The moments when the party learns something, in the order you expect them. {#if version}These are {whose(version.name)}. What you don't change here follows the base.{:else}Plan them here, then use them in <b>Play</b>.{/if}</p>
 {:else if group}<p class="help">How far <b>{group.name}</b> have got. Beats can happen in any order. When they reach one, you choose what to reveal.</p>
 {:else}<p class="help">Add a group in <b>Settings</b> to track how far they have got.</p>{/if}
 {#if error}<div class="error" role="alert">{error}</div>{/if}
