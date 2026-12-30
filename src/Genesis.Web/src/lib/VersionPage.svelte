@@ -3,6 +3,7 @@
   import { api, type ChangedPart, type NamedId, type Paragraph, type VersionChange } from './api'
   import { tip } from './tip'
   import { compareWords, whose } from './words'
+  import { world } from './world.svelte'
 
   // Everything that is different for one group, next to the base. Nothing here reaches players until a publish.
   let { group, first, edit, go, changed }: {
@@ -39,7 +40,7 @@
     if (confirm(`${moved(c) ? `Put ${c.name.toLowerCase()} back the way the base has it? What only ${group.name} have stays.` : `Drop ${whose(group.name)} changes to ${c.name}, and follow the base again?`}`)) run(() => api.backToBase(group.id, step(c)), `${c.name} follows the base again`)
   }
   function toBase(c: VersionChange) {
-    if (confirm(moved(c) ? `Use ${whose(group.name)} order in the base? Every group that hasn't moved the same things gets it.` : c.kind === 'own' ? `Add ${c.name} to the base? Other groups won't see it until you show it to them.` : `Make this the base version of ${c.name}? Every group that hasn't changed the same parts gets it when you next publish.`))
+    if (confirm(moved(c) ? `Use ${whose(group.name)} order in the base? Every group that hasn't moved the same things gets it.` : c.kind === 'own' ? `Add ${c.name} to the base? Other groups won't see it until you show it to them.` : `Make this the base version of ${c.name}? Every group that hasn't changed the same parts gets it${world.playerPage ? ' when you next publish' : ''}.`))
       run(() => api.moveToBase(group.id, step(c)), `${c.name} is in the base now`)
   }
   function remove(c: VersionChange) {
@@ -74,7 +75,7 @@
 
 <section class="versions" aria-labelledby="g-diff">
 <h2 id="g-diff">What's different for them</h2>
-<p class="help">Everything not listed here follows the base. {#if waiting}<b>{waiting} {waiting === 1 ? 'needs' : 'need'} a decision.</b> You can publish without deciding.{/if}</p>
+<p class="help">Everything not listed here follows the base. {#if waiting}<b>{waiting} {waiting === 1 ? 'needs' : 'need'} a decision.</b>{#if world.playerPage} You can publish without deciding.{/if}{/if}</p>
 {#if error}<div class="error" role="alert">{error}</div>{/if}
 <span class="sr" role="status">{said}</span>
 

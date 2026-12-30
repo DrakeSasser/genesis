@@ -40,6 +40,7 @@
   import { load } from './lib/theme'
   import { tip, tips } from './lib/tip'
   import { whose } from './lib/words'
+  import { inWorld, world } from './lib/world.svelte'
 
   let book = $state.raw<Book>()
   let error = $state('')
@@ -68,7 +69,7 @@
   }
   let mapAt = $state.raw<MapPlace>({})
   let mode = $state<Mode>(remembered.get('genesis-mode') === 'play' ? 'play' : 'build')
-  let chosen = $state(remembered.get('genesis-group'))
+  let chosen = $state(remembered.get(inWorld('genesis-group')))
   let players = $state.raw<Players>()
   let playerView = $state(false)
   // Windows over the page, for short jobs. Longer ones sit beside the book, in `panel`.
@@ -79,7 +80,7 @@
   let ruling = $state.raw<{ start: Rule; others: Rule[] }>()
   const openRule = (start?: Rule) => { if (start) ruling = { start, others: rules.find(`rule:${start.name}`, start.edition) } }
   const look = (name: string, at?: RefAt) => (looking = { name, at })
-  let settings = $state<'display' | 'groups' | 'site'>()
+  let settings = $state<'display' | 'worlds' | 'groups' | 'types' | 'site'>()
 
   const idOf = (anchor: string) => book?.chapters.flatMap((c) => c.items).find((i) => i.anchor === anchor)?.id ?? anchor
   const comments = new Comments({
@@ -139,7 +140,7 @@
     if (!leaveNotes()) { select.value = group?.id ?? ''; return }
     if (panel && panel.kind !== 'comments' && panel.kind !== 'reveal') { if (!leave()) { select.value = group?.id ?? ''; return } panel = undefined; dirty = false }
     chosen = id
-    remembered.set('genesis-group', id)
+    remembered.set(inWorld('genesis-group'), id)
     await turn()
   }
   /** In Build: goes to the base, or to one group's version. */
@@ -307,7 +308,7 @@
     if (!version) { deleting = a; return }
     let own: boolean, stamp: string
     try { ({ own, version: stamp } = await api.deleteEffects(a.id, version.id)) } catch (e) { alert((e as Error).message); return }
-    if (!confirm(own ? `Delete ${a.name}? Only ${version.name} have it, so it will be gone.` : `Leave ${a.name} out of ${whose(version.name)} story? ${a.id.startsWith('beat/') ? '' : 'Players lose it when you next publish. '}You can bring it back on the group page.`)) return
+    if (!confirm(own ? `Delete ${a.name}? Only ${version.name} have it, so it will be gone.` : `Leave ${a.name} out of ${whose(version.name)} story? ${a.id.startsWith('beat/') || !world.playerPage ? '' : 'Players lose it when you next publish. '}You can bring it back on the group page.`)) return
     try { await api.leaveOut(version.id, { article: a.id, version: stamp }); if (panel?.kind !== 'comments') panel = undefined; dirty = false; await saved() } catch (e) { alert((e as Error).message) }
   }
 
@@ -428,7 +429,9 @@
 <svelte:document onclick={followed} />
 <svelte:window onbeforeunload={(e) => { if (dirty || noting) e.preventDefault() }} />
 
-{#if error}<p class="fatal" role="alert">{error}</p>{/if}
+{#if world.moved}<div class="whose moved" role="alert"><span>{world.moved}</span><button type="button" onclick={() => location.reload()}>Reload</button></div>{/if}
+{#if error}<div class="fatal" role="alert"><p>{error}</p>
+  {#each world.all.filter((w) => w.id !== world.id) as w (w.id)}<button type="button" class="quiet" onclick={async () => { await api.openWorld(w.id); await api.worldReady(w.id); location.reload() }}>Open {w.title} instead</button>{/each}</div>{/if}
 
 {#if book}
   <div class={{ seams, editing: !!panel, paged: page !== 'book', mapping: page === 'maps' }}>
@@ -467,12 +470,12 @@
           {@render mapsButton('Where this group is, and what to show them')}
           {@render beatsButton('How far this group has got, and what to reveal next')}
           {@render refsButton()}
-          <button onclick={() => comment(undefined)} {@attach tip("Your comments and your players'")}>Comments{#if comments.fresh} <span class="count">{comments.fresh}<span class="sr"> new</span></span>{/if}</button>
+          {#if world.playerPage}<button onclick={() => comment(undefined)} {@attach tip("Your comments and your players'")}>Comments{#if comments.fresh} <span class="count">{comments.fresh}<span class="sr"> new</span></span>{/if}</button>{/if}
           {#if group}<button onclick={() => (playerView = true)} {@attach tip(`See exactly what ${group.name} see`)}>Player view</button>{/if}
           {#if group}<button class="sq" aria-label="New article for {group.name}" onclick={newHere} {@attach tip(`Write something new that only ${group.name} have`)}><Icon name="plus" /></button>{/if}
-          <button class="add" onclick={() => { publishing = true; refresh() }} {@attach tip('Send your edits to players. You see what will change first')}>Publish{#if edits} <span class="count">{edits}<span class="sr"> {edits === 1 ? 'change' : 'changes'}</span></span>{/if}</button>
+          {#if world.playerPage}<button class="add" onclick={() => { publishing = true; refresh() }} {@attach tip('Send your edits to players. You see what will change first')}>Publish{#if edits} <span class="count">{edits}<span class="sr"> {edits === 1 ? 'change' : 'changes'}</span></span>{/if}</button>{/if}
         {/if}
-        <button class="sq gear" aria-label="Settings" onclick={() => (settings = 'display')} {@attach tip('Settings: display, groups, article types, player site and help')}><Icon name="gear" /></button>
+        <button class="sq gear" aria-label="Settings" onclick={() => (settings = 'display')} {@attach tip('Settings: display, worlds, groups, article types, player site and help')}><Icon name="gear" /></button>
       </div>
     </div>
 
@@ -487,8 +490,8 @@
     <div class="view">
       <Contents {book} />
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-      <main hidden={page !== 'book'} onclick={clicked} onkeydown={pressed} {@attach tips}><BookView {book} {seams} {mode} group={group?.name} {open} beat={(id) => { const b = beats.find((x) => x.id === id); if (b && mode === 'play') reach(b); else if (b) open({ kind: 'beat', beat: b }) }} comment={commentOn} counts={comments.openIn} pins={pinsOn} showPin={(map, pin) => showMap({ map, pin })} quiet={hidden} version={version?.name} {showChanges} showVersion={toVersion}>{#snippet after(i)}{#if i.reference}<RefNote name={i.reference} shown={!!i.showReference} open={look} />{/if}{/snippet}</BookView></main>
-      {#if page === 'book'}<CommentLayer {comments} {book} start={(t) => comment(t)} openThread={(id) => comment(undefined, id)} />{/if}
+      <main hidden={page !== 'book'} onclick={clicked} onkeydown={pressed} {@attach tips}><BookView {book} {seams} {mode} group={group?.name} {open} beat={(id) => { const b = beats.find((x) => x.id === id); if (b && mode === 'play') reach(b); else if (b) open({ kind: 'beat', beat: b }) }} comment={world.playerPage ? commentOn : undefined} counts={comments.openIn} pins={pinsOn} showPin={(map, pin) => showMap({ map, pin })} quiet={hidden} version={version?.name} {showChanges} showVersion={toVersion}>{#snippet after(i)}{#if i.reference}<RefNote name={i.reference} shown={!!i.showReference} open={look} />{/if}{/snippet}</BookView></main>
+      {#if page === 'book' && world.playerPage}<CommentLayer {comments} {book} start={(t) => comment(t)} openThread={(id) => comment(undefined, id)} />{/if}
       {#if page === 'beats'}<main class="beats"><BeatsPage {beats} {mode} {groups} {group} version={mode === 'build' ? version : undefined} changes={showChanges} showVersion={toVersion} {reach} edit={(beat) => open({ kind: 'beat', beat })} add={() => open({ kind: 'beat' })} go={goToArticle} changed={refresh} /></main>{/if}
       {#if page === 'refs'}<main class="beats refs"><RefsPage {mode} changed={refresh} sent={watchSite} open={(at) => look(at.entry.name, at)} {openRule} /></main>{/if}
       {#if page === 'maps'}<main class="maps"><MapsDm {maps} {mode} {groups} {group} {version} remove={takeOut} changes={showChanges} showVersion={toVersion} bind:at={mapAt} article={(a) => goToArticle(a)} quiet={hidden} changed={refresh} sent={watchSite} /></main>{/if}
@@ -509,7 +512,7 @@
     {#if looking}{#key looking}<RefCard name={looking.name} first={looking.at} library={() => { looking = undefined; show('refs') }} edit={mode === 'build' ? (at) => { looking = undefined; fixing = at } : undefined} close={() => (looking = undefined)} />{/key}{/if}
     {#if ruling}{#key ruling}<RuleCard start={ruling.start} others={ruling.others} link={(r) => rules.link(r)} close={() => (ruling = undefined)} />{/key}{/if}
     {#if fixing}<RefEntryForm book={fixing.book} at={fixing} close={() => (fixing = undefined)} saved={async () => { await refs.refresh(); fixing = undefined; refresh() }} />{/if}
-    {#if settings}<SettingsWindow start={settings} bind:colors {players} {site} comments={comments.state} changed={() => saved()} sent={watchSite} {turnComments} help={showHelp} close={() => (settings = undefined)} />{/if}
+    {#if settings}<SettingsWindow start={settings} bind:colors {players} {site} comments={comments.state} changed={() => saved()} sent={watchSite} {turnComments} help={showHelp} leaving={() => { if (!leave() || !leaveNotes()) return false; panel = undefined; dirty = false; noting = false; return true }} close={() => (settings = undefined)} />{/if}
     {#if fillings.length}{#key fillings[0]}<FillTodo filling={fillings[0]} done={filledIn} close={(f) => (fillings = fillings.filter((x) => x !== f))} />{/key}{/if}
     {#if mode === 'play'}<Dice away={!!panel} />{/if}
     <div class="toast" role="status">{#if undo}<span>{undo.message}</span>{#if undo.files.length}<button onclick={undoFill}>Undo</button>{/if}<button aria-label="Dismiss" onclick={() => (undo = undefined)}>×</button>{:else if toast}<span>{toast}</span>{#if site?.state === 'failed'}<button onclick={async () => { await api.sendSite(); watchSite() }}>Send again</button>{/if}{/if}</div>

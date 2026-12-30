@@ -89,10 +89,8 @@ public sealed partial class WorldStore
 
     private void WriteTypes(IEnumerable<string> types)
     {
-        var file = File.Exists(WorldPath) ? JsonNode.Parse(File.ReadAllText(WorldPath))!.AsObject() : new JsonObject { ["title"] = ReadTitle() };
         var added = types.Except(BuiltInTypes).ToList();
-        if (added.Count > 0) file["types"] = new JsonArray([.. added.Select(t => (JsonNode)JsonValue.Create(t))]); else file.Remove("types");
-        Write(WorldPath, file.ToJsonString(Json) + "\n");
+        Change(file => { if (added.Count > 0) file["types"] = new JsonArray([.. added.Select(t => (JsonNode)JsonValue.Create(t))]); else file.Remove("types"); });
     }
 
     /// <summary>Every article file with a type in it, in the base and in groups' versions, along with the base text those started from.</summary>

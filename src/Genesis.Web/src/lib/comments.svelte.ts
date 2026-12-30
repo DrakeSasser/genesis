@@ -1,5 +1,6 @@
 import { tick } from 'svelte'
 import { letters } from './quote'
+import { inWorld } from './world.svelte'
 
 export interface Note { id: string; name: string; dm: boolean; mine: boolean; text: string; when: number; group?: string | null }
 export interface Thread {
@@ -36,7 +37,7 @@ export class Comments {
   name = $state(read(NAME))
   target = $state.raw<Target>()
   active = $state<string>()
-  seen = $state(Number(read(SEEN)) || 0)
+  seen = $state(Number(read(inWorld(SEEN))) || 0)
   /** Threads whose words are on the page, by id. */
   found = $state.raw(new Map<string, Range>())
 
@@ -60,7 +61,7 @@ export class Comments {
   setName(name: string) { this.name = name.trim().slice(0, 40); write(NAME, this.name) }
   markSeen() {
     const last = Math.max(0, ...this.threads.flatMap((t) => t.notes.map((n) => n.when)))
-    if (last > this.seen) { this.seen = last; write(SEEN, String(last)) }
+    if (last > this.seen) { this.seen = last; write(inWorld(SEEN), String(last)) }
   }
 }
 

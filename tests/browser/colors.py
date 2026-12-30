@@ -65,6 +65,7 @@ try:
         pg.wait_for_timeout(100)
         ok('reset', var(pg, '.cover', 'backgroundColor') == 'rgb(247, 200, 67)' and pg.evaluate("localStorage.length") == 0)
         pg.mouse.click(300, 700)
+        pg.locator('.palette').wait_for(state='detached')
         ok('click away closes', pg.locator('.palette').count() == 0)
         pg.evaluate("localStorage.setItem('genesis-colors','{\"main\":\"red;}\",\"second\":1}')")
         pg.reload()

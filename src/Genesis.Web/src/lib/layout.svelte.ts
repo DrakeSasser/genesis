@@ -1,4 +1,5 @@
 import { SvelteSet } from 'svelte/reactivity'
+import { inWorld } from './world.svelte'
 
 /** How wide the contents pane is (as a percentage of its standard width), whether it is hidden, and whether text fills the screen. */
 export interface Layout { pane: number; hidden: boolean; lines: 'full' | 'short' }
@@ -49,6 +50,9 @@ export function setLayout(change: Partial<Layout>, keep = true) {
 }
 
 /** Sections the reader has collapsed in the contents pane. New sections start expanded. */
-const list = read(CLOSED)
-export const closed = new SvelteSet<string>(Array.isArray(list) ? list.filter((x) => typeof x === 'string') : [])
-export const saveClosed = () => write(CLOSED, closed.size ? [...closed] : null)
+export const closed = new SvelteSet<string>()
+export function loadClosed() {
+  const list = read(inWorld(CLOSED))
+  if (Array.isArray(list)) for (const x of list) if (typeof x === 'string') closed.add(x)
+}
+export const saveClosed = () => write(inWorld(CLOSED), closed.size ? [...closed] : null)

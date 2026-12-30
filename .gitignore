@@ -1,5 +1,6 @@
 # Your world and what is made from it. These hold secrets: never commit them here.
 /world/
+/worlds/
 /publish/
 
 # Your own copies of books. Most may not be shared, so they stay on this computer.

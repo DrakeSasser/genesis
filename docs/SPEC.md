@@ -37,6 +37,7 @@ There are no accounts or roles. The two are separate programs with separate data
 
 | Feature | How it works | Section |
 |---|---|---|
+| Worlds | Several books on one computer, one open at a time. They share the DM's PDFs and the rules. New ones have no player page | 4a |
 | Build, Play and Settings | The DM's page has two modes with their own buttons, and a settings window | 6 |
 | Book | Every article in outline order, laid out like a printed module | 6 |
 | Editor | Side by side with the book. Refuses to overwrite a newer version of a file | 6 |
@@ -86,6 +87,7 @@ Text always moves in this order: **files, then the filter, then assembly, then t
 | `GroupPage.cs` | Gathers a group's page, and keeps the notes on it |
 | `Outline.cs` | Reads and edits the outline text |
 | `BookBuilder.cs` | Assembles a book from readable articles, smooths the joins, and checks for secret names |
+| `Worlds.cs` | The list of worlds, making one, and which is open. Also a world's title, and whether it has a player page |
 | `Types.cs` | The list of article types, and changing it. Part of `WorldStore` |
 | `WorldStore.cs` | The only code that reads and writes `world/`. `Groups.cs`, `Snapshot.cs` and parts of `Beats.cs`, `Comments.cs` and `Todos.cs` are more of the same class |
 | `Groups.cs` | Player groups and what each has learned |
@@ -122,7 +124,7 @@ Text always moves in this order: **files, then the filter, then assembly, then t
 | `GroupPage.svelte`, `VersionPage.svelte`, `words.ts` | The page about one group, the list of what is different on it, and marking the words that differ |
 | `VersionChip.svelte` | The small buttons that say something is a group's own version |
 | `RevealPanel.svelte`, `PublishPanel.svelte` | Reveal, and the Publish window |
-| `SettingsWindow.svelte`, `GroupSettings.svelte`, `TypeSettings.svelte`, `SiteSettings.svelte` | Settings: groups and their links, article types, Cloudflare and comments |
+| `SettingsWindow.svelte`, `WorldSettings.svelte`, `GroupSettings.svelte`, `TypeSettings.svelte`, `SiteSettings.svelte` | Settings: worlds, groups and their links, article types, Cloudflare and comments |
 | `Window.svelte` | The frame every window uses |
 | `Access.svelte` | The checkboxes for who can see an article |
 | `BeatsPage.svelte`, `BeatEditor.svelte`, `PickArticle.svelte` | Story beats, and choosing an article by name |
@@ -145,6 +147,7 @@ Text always moves in this order: **files, then the filter, then assembly, then t
 | `ColorPicker.svelte`, `PaneToggle.svelte`, `Icon.svelte` | Small controls |
 | `api.ts` | Every server call, and the shapes of the data |
 | `markdown.ts` | Turns article text into safe HTML, and runs search |
+| `world.svelte.ts` | Which world the page shows, and keeping what the browser remembers in each apart |
 | `theme.ts`, `text.ts`, `layout.svelte.ts`, `fonts.ts`, `app.css` | Colors, fonts and sizes, layout, styles |
 | `CommentsPanel.svelte`, `CommentLayer.svelte`, `NamePrompt.svelte`, `comments.svelte.ts` | Comments, on both pages |
 | `quote.ts` | Decides whether some text is in an article. Shared with the comment service |
@@ -169,7 +172,7 @@ Text always moves in this order: **files, then the filter, then assembly, then t
 | `maps.json` | Maps, and their pins |
 | `maps/` | Map pictures and videos, named by their contents, so one never changes |
 | `images/` | `cover.svg` is for everyone, `cover-dm.svg` for the DM |
-| `world.json` | The title, and any article types the DM added |
+| `world.json` | The title, any article types the DM added, and `playerPage`, which is `false` for a world players have no page for |
 | `rules.json` | Whether players can look up creatures and magic items. Missing until it is first changed |
 | `site.json` | The Cloudflare project's name and address, the comment database, and the key to it |
 | `.published/` | The world as last published |
@@ -218,6 +221,31 @@ Only name, type, the reference and who can see it can be changed in the app. The
 - A `{dm: }` note can hold other markers. It ends at its own closing brace, or hides the rest of its block if it has none.
 - A link to something that doesn't exist is allowed. For the DM it is a button that starts the article.
 - Renaming an article updates links to it, the outline, and chapter intros.
+
+## 4a. More than one world
+
+The main world is in `world/`. Any others are in `worlds/`, a folder each, named after their first title. `worlds/open.txt` says which is open, on this computer only. Neither folder is in the app's repo.
+
+| Shared by every world | Separate |
+|---|---|
+| The DM's books in `references/`, and whether each is shareable | Everything in section 4, including the Cloudflare site and its comments |
+| The free rules | Which rules players can look up |
+| Colors, text and layout, in the browser | The group at the table, folded chapters and read comments, in the browser |
+
+- **One world is open at a time.** Opening another restarts the server inside the same program, which takes about a second. That way nothing in the code has to ask which world it is for. It is refused while a site is being sent.
+- **Every request from the page names its world** (`X-World`). If another is open by then, the server refuses, and the page asks to be reloaded. An old tab can't save into the wrong world.
+- **A new world is one empty chapter,** with no groups and no player page.
+- Deleting is done by hand, by deleting the folder.
+
+### Without a player page
+
+Most worlds shouldn't need one. It costs a Cloudflare site and the habit of publishing, which is worth it for a long campaign.
+
+- Publish, comments, links and everything else about sending are left out of the page. Reveals, story beats, maps and group versions work as usual, and record what each group knows.
+- Nothing waits for a publish, so ticking a group takes effect at once.
+- **Player view** stays, to show the group what they know on the DM's own screen.
+- It can be added under **Player site**. It can be removed until something is published or connected.
+- `connect-cloudflare.cmd` connects whichever world is open. Each world's pages are made in their own folder (`publish/`, or `worlds/.publish/<world>/`).
 
 ## 5. What each group sees
 
@@ -575,6 +603,7 @@ Examples use the Curse of Strahd setting with our own text. The player half must
 | Writing model | Small articles, compiled into one book | Long lists of entries hid the whole picture |
 | Storage | Files, not a database | Readable history in source control, and any editor works |
 | Source control | The app repo never holds the world. The world gets its own private repo | The app can be shared without the secrets |
+| Player pages | Off in a new world, and added on purpose | One or two worlds in ten years will want one. The rest should stay simple |
 | New articles | Hidden until shown | Forgetting to decide must not leak anything |
 | Reveal and publish are separate | A reveal sends one thing, publish sends all edits | Revealing mid-session must not send half-written notes |
 | Knowledge lives in the group | Not in the article | Several groups play the same world |
@@ -626,6 +655,7 @@ Examples use the Curse of Strahd setting with our own text. The player half must
 - Only articles can be sent straight away with **Save and send now**. A changed pin goes out when it is revealed, or with the next publish.
 - To-dos inside a group's version aren't in the to-do list. They are still cut out for players, and publishing warns about the gap.
 - Two paragraphs that were swapped or split count as several changes, so they can ask for more decisions than expected.
+- Articles can't be copied or moved from one world to another in the app.
 - There is one person at the keyboard: no sign-in, and no protection if someone else uses the computer.
 - To-dos in pin notes aren't in the to-do list, and `:::dm` parts of a note can't be revealed on their own.
 - Moving maps are sent as they are, including any details stored in the file.
@@ -666,6 +696,7 @@ One check makes sure no name from the real world has slipped into the code, docs
 | `references.py`, `sources.py`, `rules.py` | The DM's books, sharing from them, and the free rules |
 | `publishing.py`, `live_site.py`, `comments.py` | A new copy of Genesis, the player site, and the comment service |
 | `article_types.py` | Adding, renaming and removing types |
+| `worlds.py` | Starting and switching worlds, and a world without a player page |
 | `contents.py`, `layout.py`, `display.py`, `colors.py`, `help_page.py` | Finding your way, small screens, large text, and the keyboard |
 
 `run.py` runs them and `kit.py` is what they share. `candlewick/` is an invented world of 46 articles, for tests that need a full book. Books and map pictures are made while the tests run. `cloudflare_api.py` and `wrangler_stand_in.py` stand in for Cloudflare, so no test can reach a real account. The comment service itself is the real one, run by Cloudflare's own tool on the same computer.

@@ -9,9 +9,11 @@ h1,h2,h3,h4{font-family:var(--head);font-weight:var(--headw);line-height:1.1;tex
 a{color:var(--link);text-underline-offset:3px;text-decoration-thickness:1px}
 :focus-visible{outline:3px solid var(--link);outline-offset:2px}
 
-.cover{background:var(--gold);color:var(--on);overflow:hidden}
-.cover h1{font-size:clamp(44px,9vw,104px);overflow-wrap:anywhere;margin:0;padding:36px 24px 0;position:relative}
-.cover .art{height:clamp(200px,26vw,340px);margin-top:-24px}.cover img{display:block;width:100%;height:100%;object-fit:cover;object-position:50% 100%}
+.cover{--h:clamp(96px,11vw,180px);position:relative;display:flex;align-items:flex-end;background:var(--gold);color:var(--on);overflow:hidden}
+.cover h1{align-self:center;min-width:0;max-width:100%;font-size:clamp(36px,4.6vw,72px);line-height:1.1;overflow-wrap:anywhere;margin:0;padding:14px 24px calc(var(--h)*.34);position:relative}
+.cover .art{flex:none;max-width:100%;height:var(--h);margin:0 auto}.cover img{display:block;height:100%}.cover .art img{position:relative;max-width:100%;object-fit:cover;object-position:50% 100%}.cover .horizon{position:absolute;inset:auto 0 0;width:100%;height:var(--h)}
+.cover:not(:has(.art)) h1{padding-block:18px}
+@media (max-width:600px){.cover{flex-wrap:wrap}.cover h1{padding-bottom:0}}
 .editing .cover{display:none}
 
 .bar{position:sticky;top:0;z-index:5;background:var(--deep);color:var(--deepink)}
@@ -199,7 +201,7 @@ main.refs ul{list-style:none;columns:auto;margin:0;padding:0}main.refs .ref-list
 /* Beside the book rather than over it, in fixed sizes, so changes to the display can be seen and the buttons stay put. */
 .settings{width:min(640px,calc(100vw - 24px));margin:72px 24px auto auto}.settings::backdrop{background:#0003}.settings .frame{max-height:calc(100dvh - 86px)}.settings header{height:68px;padding:0 20px}.settings h1{font-size:min(1.75rem,34px)}.settings .scroll{padding-top:0}
 .halves{display:grid;grid-template-columns:150px minmax(0,1fr);gap:20px}.parts{display:flex;flex-direction:column;gap:4px}
-.types{list-style:none;margin:12px 0;padding:0;border-top:1px solid var(--line)}.types li{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 12px;margin:0;padding:6px 0;min-height:44px;border-bottom:1px solid var(--line)}.built-in{columns:2;column-gap:24px}.types.built-in li{display:block;break-inside:avoid;min-height:0;padding:7px 0}.types .do{display:flex;gap:8px}.types b{overflow-wrap:anywhere}.types form{flex-basis:100%;display:flex;flex-wrap:wrap;align-items:end;gap:8px;padding:6px 0 10px}.types form .error{flex-basis:100%;margin:0}.types form label{flex:1 1 12rem}.types form p{flex:1 1 12rem;margin:0;align-self:center}
+.types{list-style:none;margin:12px 0;padding:0;border-top:1px solid var(--line)}.types li{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 12px;margin:0;padding:6px 0;min-height:44px;border-bottom:1px solid var(--line)}.worlds .wide{flex-basis:100%}.worlds input.name{flex:1 1 12rem;min-width:0;margin:0}.moved{position:sticky;top:0;z-index:30}.fatal p{margin:0 0 10px}.fatal button{margin-right:8px}.built-in{columns:2;column-gap:24px}.types.built-in li{display:block;break-inside:avoid;min-height:0;padding:7px 0}.types .do{display:flex;gap:8px}.types b{overflow-wrap:anywhere}.types form{flex-basis:100%;display:flex;flex-wrap:wrap;align-items:end;gap:8px;padding:6px 0 10px}.types form .error{flex-basis:100%;margin:0}.types form label{flex:1 1 12rem}.types form p{flex:1 1 12rem;margin:0;align-self:center}
 .parts button{min-height:44px;padding:6px 12px;border:0;border-radius:6px;background:none;text-align:left;line-height:1.2}.parts button:hover{background:var(--tint)}.parts button[aria-pressed=true]{background:var(--deep);color:var(--deepink);font-weight:700}
 .part .group:first-child{margin-top:0}.win .group>:last-child{margin-bottom:0}.part .save+*{margin-top:8px}
 .fill.editor{position:fixed;inset:0;height:fit-content;display:block;padding:24px}.fill.editor:not([open]){display:none}

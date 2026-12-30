@@ -42,7 +42,7 @@ The Count has come to the window every night, and she has started to answer him.
     <tbody>
       <tr><th scope="row">Build</th><td>Writing your world</td><td>New articles, the base or one group's version, the outline, maps, story beats, your books, to-dos, and <b>Edit</b> on every article</td></tr>
       <tr><th scope="row">Play</th><td>Running a session, and looking after your groups</td><td>The group's page, maps, marking story beats, your books, comments, the player view, publishing, and <b>Reveal</b> on every article</td></tr>
-      <tr><th scope="row"><span class="inline-icon"><Icon name="gear" /></span> Settings</th><td>Things you rarely change</td><td>Display, groups and their links, article types, the player site, and this page</td></tr>
+      <tr><th scope="row"><span class="inline-icon"><Icon name="gear" /></span> Settings</th><td>Things you rarely change</td><td>Display, your worlds, groups and their links, article types, the player site, and this page</td></tr>
     </tbody>
   </table></div>
   <p>Switching between Build and Play keeps your place in the book.</p>
@@ -208,10 +208,16 @@ The Count has come to the window every night, and she has started to answer him.
   </div>
 </section>
 
+<section id="help-worlds">
+  <h2>More than one world</h2>
+  <p>In <b>Settings</b>, then <b>Worlds</b>, you can start another world and switch between them. Each is a book of its own, with its own groups, maps and story beats. They share your references, the rules and your display settings.</p>
+  <p>A new world has <b>no page for players</b>. That suits a one-shot: you run it from your screen, and <b>Reveal</b> only keeps track of what they know. The buttons for publishing and comments aren't there. If the world grows, add a page under <b>Player site</b>, then run <code>connect-cloudflare.cmd</code> while that world is open. Each page is a separate site with its own links.</p>
+</section>
+
 <section id="help-safe">
   <h2>Keeping it safe</h2>
   <p>Your books are in the <code>references</code> folder, which isn't saved to any repository. Copy it somewhere safe yourself.</p>
-  <p>The <code>world</code> folder is the only copy of your writing. Save it to its own <b>private</b> repository after each session:</p>
+  <p>The <code>world</code> folder is the only copy of your writing. Other worlds are in <code>worlds</code>, a folder each, and any you want to keep need the same. Save it to its own <b>private</b> repository after each session:</p>
   <pre>cd world
 git add .
 git commit -m "After session 4"

@@ -23,6 +23,7 @@ To work on the front end with live reload: run `start.cmd`, then `npm run dev` i
 | Folder | Contents |
 |---|---|
 | `world/` | Your world. Plain files, and the only copy. **Never committed here** |
+| `worlds/` | Any other worlds, a folder each. Made when you start one. **Never committed here** |
 | `sample-world/` | A tiny invented world for new clones, examples and tests |
 | `references/` | Your own books (PDFs), and what Genesis found in them. **Never committed anywhere** |
 | `rules/` | The free D&D rules, 2014 and 2024. The same for everyone, so they are committed. See Credits |
@@ -65,7 +66,7 @@ Click a to-do to fill it in. If exactly the same one appears elsewhere, you can 
 
 ## Source control
 
-This repo holds the app only. `.gitignore` keeps `world/`, `references/` and `publish/` out. Run `test.cmd` before pushing: one check fails if a name from your world has slipped into the code or docs.
+This repo holds the app only. `.gitignore` keeps `world/`, `worlds/`, `references/` and `publish/` out. Run `test.cmd` before pushing: one check fails if a name from your world has slipped into the code or docs.
 
 `world/` is the only copy of your writing, so back it up. The simplest way is its own **private** repo:
 
@@ -77,6 +78,14 @@ git commit -m "My world"
 ```
 
 Then create a private repository on GitHub and push to it. The two repos don't know about each other. On another computer, clone the app, then clone your world into a folder named `world` inside it. Books in `references` are in neither repo, so add those again on each computer.
+
+## More than one world
+
+**Settings > Worlds** starts another world, or switches to one. Each is a separate book with its own groups, maps and story beats. They share your references and the rules. One is open at a time.
+
+A new world has no player page, which suits a one-shot run from your own screen. To add one later, open that world, choose **Settings > Player site > Add a player page**, then run `connect-cloudflare.cmd`. It gets its own site and links, separate from any other world's.
+
+Other worlds are kept in `worlds/`. Give any you want to keep their own private repo, the same way as `world/`. To get rid of one, open a different world, then delete its folder.
 
 ## Who can see an article
 

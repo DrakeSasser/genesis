@@ -16,7 +16,15 @@
     system.addEventListener('change', change)
     return () => system.removeEventListener('change', change)
   })
-  const art = $derived(svg && 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(recolor(svg, colors, dark)))
+  const url = (text: string) => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(text)
+  const drawn = $derived(svg && recolor(svg, colors, dark))
+  // The art keeps its shape. Its left edge, stretched across, carries the ground and the sky to both sides of the page.
+  const edge = $derived.by(() => {
+    const tag = drawn.match(/<svg\b[^>]*>/)?.[0]
+    const box = tag?.match(/viewBox="([-\d.]+) ([-\d.]+) [\d.]+ ([\d.]+)"/)
+    return tag && box && drawn.replace(tag, tag.replace(/ (width|height|preserveAspectRatio)="[^"]*"/g, '').replace(box[0], `viewBox="${box[1]} ${box[2]} 1 ${box[3]}" width="1" height="${box[3]}" preserveAspectRatio="none"`))
+  })
 </script>
 
-<div class="art">{#if art}<img src={art} alt="" />{/if}</div>
+{#if edge}<img class="horizon" src={url(edge)} alt="" />{/if}
+<div class="art">{#if drawn}<img src={url(drawn)} alt="" />{/if}</div>

@@ -1391,6 +1391,68 @@ Check("The spec lists every source file", _ =>
     Equal("", string.Join(", ", files.Where(f => !spec.Contains($"`{f}`"))), "Add these to section 3:");
 });
 
+Check("Worlds: a new one is empty, has no player page, and leaves the others alone", w =>
+{
+    var others = Path.Combine(w.Root, "others");
+    var worlds = new Worlds(w.Root, others);
+    Equal("world", worlds.Open);
+    Equal(1, worlds.List().Count);
+    Equal(true, worlds.List()[0].PlayerPage, "a world from before there were others has one");
+    var before = File.ReadAllText(Path.Combine(w.Root, "world.json"));
+    var id = worlds.Create("  The Goblin's Wedding ");
+    Equal("world", worlds.Open, "making one doesn't open it");
+    worlds.Use(id);
+    Equal(id, new Worlds(w.Root, others).Open, "remembered");
+    var info = worlds.List()[1];
+    Equal("The Goblin's Wedding|0|False|False", $"{info.Title}|{info.Articles}|{info.PlayerPage}|{info.Site}");
+    var store = new WorldStore(worlds.FolderOf(id));
+    var article = store.CreateArticle("The Cake", "item", null, store.Load().Outline.Single().Title);
+    Equal(1, worlds.List()[1].Articles);
+    True(w.Store.Load().ById(article.Id) is null, "not in the main world");
+    True(worlds.PublishFolderOf(id, "/mains") != worlds.PublishFolderOf("world", "/mains"), "their pages are made in different places");
+    store.Rename("The Goblin's Funeral");
+    store.AddType("cake");
+    Equal("The Goblin's Funeral|False", $"{store.Title()}|{store.PlayerPage}", "the rest of the file stays");
+    Equal(before, File.ReadAllText(Path.Combine(w.Root, "world.json")), "the main world's file");
+    foreach (var bad in new[] { "", "   ", new string('x', 81), "the goblin's FUNERAL", "a\nb" }) Throws<InvalidEditException>(() => worlds.Create(bad));
+    foreach (var bad in new[] { "../others", "nowhere", "", ".publish", others }) Throws<InvalidEditException>(() => worlds.Use(bad));
+    // Names that can't be folders still work.
+    Equal("con-book|world-book|book", string.Join("|", new[] { "Con", "World", "\u7adc" }.Select(worlds.Create)));
+    Equal("the-cake-2", new[] { "The Cake", "The Cake!" }.Select(worlds.Create).ToList()[1]);
+    Directory.Delete(worlds.FolderOf(id), true);
+    Equal("world", worlds.Open, "back to the main one when the open one is deleted");
+});
+
+Check("Worlds: an empty one works after git, which keeps no empty folders", w =>
+{
+    var worlds = new Worlds(w.Root, Path.Combine(w.Root, "others"));
+    var folder = worlds.FolderOf(worlds.Create("Bare"));
+    Directory.Delete(Path.Combine(folder, "articles"));
+    var store = new WorldStore(folder);
+    Equal(0, store.Load().Articles.Count);
+    Equal("The Adventure", BookBuilder.Build(store.Load(), Reader.Dm).Chapters.Single().Title);
+    store.CreateArticle("First", "place", null, "The Adventure");
+    Equal(1, store.Load().Articles.Count);
+    File.WriteAllText(Path.Combine(folder, "world.json"), "{ broken");
+    Equal("bare", worlds.List()[1].Title, "a broken one is still listed, so there's a way out");
+});
+
+Check("Without a player page, nothing waits for a publish", w =>
+{
+    w.Fixture();
+    w.File("world.json", """{ "title": "Tiny", "playerPage": false }""");
+    var id = w.Store.CreateArticle("Late", "place", null, "One").Id;
+    w.Store.SetAccess(id, ["tuesday"], []);
+    var tuesday = w.Store.Load().Groups.Single(g => g.Id == "tuesday");
+    True(tuesday.Articles.Contains(id) && tuesday.Pending.Count == 0, "they know it now");
+    w.Store.UsePlayerPage(true);
+    True(w.Store.Load().Groups.Single(g => g.Id == "tuesday").Pending.Contains(id), "with a page, it waits for the first publish");
+    w.Store.UsePlayerPage(false);
+    w.File("site.json", "{}");
+    Equal(true, w.Store.PlayerPage, "connected means it has one, whatever the file says");
+    Throws<InvalidEditException>(() => w.Store.UsePlayerPage(false));
+});
+
 if (Directory.Exists(real))
 {
     Check("Your world: reading and saving changes nothing", _ =>
@@ -1404,12 +1466,12 @@ if (Directory.Exists(real))
 
     Check("Your world: nothing from it is in the code, docs or tests", _ =>
     {
-        var world = new WorldStore(real).Load();
         var sample = new WorldStore(source).Load();
         // One-word names like "Humans" are too common to look for, unless the name itself is a secret.
-        var names = world.Articles.SelectMany(a => a.Aliases.Prepend(a.Name).Where(n => a.SecretName || n.Contains(' '))).Append(world.Title)
+        var all = new Worlds(real, Path.Combine(repo, "worlds"));
+        var names = all.List().Select(w => new WorldStore(all.FolderOf(w.Id)).Load()).SelectMany(world => world.Articles.SelectMany(a => a.Aliases.Prepend(a.Name).Where(n => a.SecretName || n.Contains(' '))).Append(world.Title))
             .Where(n => n.Length > 4 && sample.Find(n) is null && n != sample.Title).Distinct().ToList();
-        var skip = new[] { "world", "publish", "rules", "bin", "obj", "node_modules", "wwwroot", "player", ".git", ".vs" };
+        var skip = new[] { "world", "worlds", "references", "publish", "rules", "bin", "obj", "node_modules", "wwwroot", "player", ".git", ".vs" };
         var found = Files(new DirectoryInfo(repo), skip).Where(f => f.Length < 2_000_000 && f.Extension is ".cs" or ".md" or ".ts" or ".js" or ".svelte" or ".css" or ".html" or ".json" or ".py" or ".txt" or ".cmd" or ".svg")
             .SelectMany(f => { var t = File.ReadAllText(f.FullName); return names.Where(n => t.Contains(n, StringComparison.OrdinalIgnoreCase)).Select(n => $"{Path.GetRelativePath(repo, f.FullName)}: {n}"); }).ToList();
         Equal("", string.Join("; ", found));

@@ -28,23 +28,25 @@ public sealed partial class WorldStore(string root, ISources? sources = null, bo
     private string OutlinePath => Path.Combine(root, "outline.txt");
     public string ImagesDir => Path.Combine(root, "images");
 
-    private sealed record WorldFile(string Title, string[]? Types = null);
+    private sealed record WorldFile(string Title, string[]? Types = null, bool? PlayerPage = null);
     private sealed record GroupFile(string Id, string Name, string[] Articles, string[] Parts, string? Link = null, Learned[]? Learned = null, string[]? Pending = null, Reached[]? Reached = null, string? Key = null, Dictionary<string, Spot>? Markers = null);
 
     public World Load()
     {
         lock (_lock)
         {
-            if (!Directory.Exists(ArticlesDir)) throw new DirectoryNotFoundException($"No articles folder in {Path.GetFullPath(root)}");
-            var articles = Directory.EnumerateFiles(ArticlesDir, "*.md", SearchOption.AllDirectories)
+            // An empty world has no articles folder after it has been through git.
+            if (!Directory.Exists(ArticlesDir) && !File.Exists(WorldPath)) throw new DirectoryNotFoundException($"No world in {Path.GetFullPath(root)}");
+            var articles = (Directory.Exists(ArticlesDir) ? Directory.EnumerateFiles(ArticlesDir, "*.md", SearchOption.AllDirectories) : [])
                 .Select(f => Article.Parse(IdOf(f), File.ReadAllText(f))).OrderBy(a => a.Id, StringComparer.Ordinal).ToList();
             var chapters = Directory.Exists(ChaptersDir)
                 ? Directory.EnumerateFiles(ChaptersDir, "*.md").ToDictionary(f => Path.GetFileNameWithoutExtension(f), ReadChapter) : [];
             var groups = File.Exists(GroupsPath) ? JsonSerializer.Deserialize<GroupFile[]>(File.ReadAllText(GroupsPath), Json)! : [];
+            var page = published || PlayerPage; // without one there's no publish to wait for
             var images = Directory.Exists(ImagesDir) ? Directory.EnumerateFiles(ImagesDir).Select(f => Path.GetFileName(f)!).ToHashSet() : [];
             var world = new World(articles, Outline.Parse(ReadOutline().Text), chapters,
                 [.. groups.Select(g => new Reader(g.Id, g.Name, false, g.Articles.Concat(g.Pending ?? []).ToHashSet(), g.Parts.ToHashSet(), g.Link ?? "")
-                    { Key = g.Key ?? g.Id, Learned = g.Learned ?? [], Reached = g.Reached ?? [], Markers = g.Markers ?? [], Pending = (g.Pending ?? []).Except(g.Articles).ToHashSet() })], images, ReadTitle());
+                    { Key = g.Key ?? g.Id, Learned = g.Learned ?? [], Reached = g.Reached ?? [], Markers = g.Markers ?? [], Pending = page ? (g.Pending ?? []).Except(g.Articles).ToHashSet() : [] })], images, ReadTitle());
             world.Beats = ReadBeats(world);
             world.Maps = ReadMaps();
             world.Versions = ReadVersions();

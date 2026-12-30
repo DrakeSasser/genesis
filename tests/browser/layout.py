@@ -38,6 +38,21 @@ try:
         a = pg.locator('#person-hild-icebreaker')
         ok('Build: edit, no reveal', a.locator('.acts button:not(.pen)').all_inner_texts()[1:] == ['Edit'] and pg.locator('.lab button').count() == 0)
 
+        # the top of the page is short, and shows all of the art
+        pg.wait_for_selector('.cover .art img')
+        for wide, most in ((1920, 190), (1440, 170), (1000, 125), (390, 170)):
+            pg.set_viewport_size({'width': wide, 'height': 900})
+            w(200)
+            c, art, edge = (pg.locator(x).bounding_box() for x in ('.cover', '.cover .art img', '.cover .horizon'))
+            shape = pg.locator('.cover .art img').evaluate('e => e.naturalWidth / e.naturalHeight')
+            ok(
+                f'short cover at {wide}: {c["height"]:.0f}px',
+                c['height'] <= most and abs(art['width'] / art['height'] - shape) < 0.25 and edge['width'] >= wide - 20 and edge['height'] == art['height'],
+                (c, art, edge),
+            )
+        pg.set_viewport_size({'width': 1440, 'height': 900})
+        w(200)
+
         # hover text on everything new
         def tips():
             miss = []

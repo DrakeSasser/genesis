@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { NamedId } from './api'
+  import { world } from './world.svelte'
 
   let { all = $bindable(), groups = $bindable(), choices, had = [], what = 'article', some = false, only }: {
     /** Every group knows it from the start. */ all: boolean
@@ -9,6 +10,7 @@
     /** In one group's version: the only group there is to choose. `all` is whether they can see it. */ only?: NamedId
   } = $props()
 
+  const reach = $derived(!world.playerPage ? '' : only ? 'Changes reach them when you next publish.' : 'Changes here reach players when you next publish.')
   const taken = $derived(choices.filter((c) => had.includes(c.id) && !groups.includes(c.id)))
 </script>
 
@@ -24,9 +26,9 @@
   {/each}
   {/if}
   <p class="help" role="status">
-    {#if only}{all ? `Changes reach them when you next publish.${what === 'map' ? ' Pins stay hidden until you show them.' : ' DM-only parts stay hidden.'}` : `Hidden from ${only.name}.`}
+    {#if only}{all ? `${reach}${what === 'map' ? ' Pins stay hidden until you show them.' : ' DM-only parts stay hidden.'}` : `Hidden from ${only.name}.`}
     {:else if taken.length && !all && what === 'article'}{taken.map((t) => t.name).join(' and ')} will also lose any DM-only parts of it they have learned.
-    {:else if all || groups.length}Changes here reach players when you next publish. {what === 'map' ? 'Pins stay hidden until you show them.' : 'DM-only parts stay hidden.'}
+    {:else if all || groups.length}{reach} {what === 'map' ? 'Pins stay hidden until you show them.' : 'DM-only parts stay hidden.'}
     {:else}Only you can see it until you reveal it.{/if}
   </p>
 </fieldset>

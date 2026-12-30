@@ -2,6 +2,7 @@
   import { api, type SiteStatus } from './api'
   import { rules } from './rules.svelte'
   import type { CommentsState } from './comments.svelte'
+  import { setWorlds, world } from './world.svelte'
 
   let { site, comments, changed, sent, turnComments }: {
     site?: SiteStatus; comments: CommentsState; changed: () => Promise<void>; sent: () => void; turnComments: (on: boolean) => Promise<void>
@@ -29,6 +30,11 @@
       if (r.published) sent()
     } catch (e) { rules.sharing = { ...rules.sharing }; error = (e as Error).message }
   }
+  async function page(on: boolean) {
+    busy = true; error = ''; status = ''
+    try { setWorlds(await api.usePlayerPage(on)); await changed(); status = on ? 'Added. Connect it next' : 'This world has no player page now' } catch (e) { error = (e as Error).message }
+    busy = false
+  }
   async function again() {
     error = ''
     try { await api.sendSite() } catch (e) { error = (e as Error).message }
@@ -37,6 +43,14 @@
 </script>
 
 {#if error}<div class="error" role="alert">{error}</div>{/if}
+{#if !world.playerPage}
+<div class="group">
+  <h2>No player page</h2>
+  <p>This world is only on your screen. Groups, story beats, reveals and maps all work. They keep track of what each group knows, and nothing is sent anywhere.</p>
+  <p>A player page lets everyone read what they've learned on their own phone. It's worth it for a long campaign. Each world with one needs its own site on Cloudflare, which is free, and you publish your changes to it.</p>
+  <button type="button" class="quiet" disabled={busy} onclick={() => page(true)}>Add a player page</button>
+</div>
+{:else}
 <div class="group">
   <h2>Live updates</h2>
   {#if !site || site.state === 'off'}
@@ -67,4 +81,10 @@
   <label class="tick"><input type="checkbox" checked={rules.sharing.monsters} onchange={(e) => share('monsters', e.currentTarget.checked)} /><span>Creatures, with their stat blocks</span></label>
   <p class="help">Changes here reach players at once. While one is off, you can still let players open a single creature or item, by ticking its link under the text box when you edit an article.</p>
 </div>{/if}
+{#if world.all.length && !world.all.find((w) => w.id === world.id)?.site}<div class="group">
+  <h2>Do without it</h2>
+  <p>Nothing has been published from this world yet. If you run it from your own screen, you can put the player page away.</p>
+  <button type="button" class="quiet" disabled={busy} onclick={() => page(false)}>Remove the player page</button>
+</div>{/if}
+{/if}
 <p role="status">{status}</p>

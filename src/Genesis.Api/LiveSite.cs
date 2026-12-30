@@ -14,7 +14,7 @@ internal sealed record SiteStatus(string State, string? Address, string? Message
 /// Sends the finished player site to Cloudflare Pages in the background, using Cloudflare's own tool.
 /// Changes made while one upload is running are sent together in the next.
 /// </summary>
-internal sealed partial class LiveSite(Publisher publisher, IConfiguration config, IWebHostEnvironment env, ILogger<LiveSite> log) : BackgroundService
+internal sealed partial class LiveSite(Publisher publisher, WorldStore store, IConfiguration config, IWebHostEnvironment env, ILogger<LiveSite> log) : BackgroundService
 {
     /// <summary>Keep in step with connect-cloudflare.cmd. A fixed version means it is only downloaded once.</summary>
     public const string Tool = "wrangler@4.177.0";
@@ -24,7 +24,7 @@ internal sealed partial class LiveSite(Publisher publisher, IConfiguration confi
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true, DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
     private static readonly TimeSpan[] Retries = [TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(20), TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(3)];
     private readonly Channel<bool> _asked = Channel.CreateBounded<bool>(new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropWrite });
-    private readonly string _settingsPath = Path.Combine(Path.GetFullPath(config["Genesis:WorldPath"] ?? "../../world", env.ContentRootPath), "site.json");
+    private readonly string _settingsPath = Path.Combine(store.Folder, "site.json");
     private volatile SiteStatus _status = new("idle", null, null, null);
 
     public SiteStatus Status => Read() is { } s ? _status with { Address = s.Address ?? $"https://{s.Project}.pages.dev" } : new("off", null, null, null);

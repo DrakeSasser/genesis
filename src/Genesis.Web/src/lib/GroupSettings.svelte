@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api, type GroupPreview, type Players, type SiteStatus } from './api'
+  import { world } from './world.svelte'
 
   let { players, site, changed, sent }: {
     players?: Players; site?: SiteStatus; /** Groups were added, renamed or removed. */ changed: () => Promise<void>
@@ -34,14 +35,14 @@
   <div class="group">
     <input class="name" aria-label="Group name" value={g.name} maxlength="60" onchange={(e) => rename(g, e.currentTarget.value)} />
     <p>Knows {g.articles} {g.articles === 1 ? 'article' : 'articles'}.</p>
-    <p class="link"><code>{site?.address ?? ''}/{g.link}/</code></p>
+    {#if world.playerPage}<p class="link"><code>{site?.address ?? ''}/{g.link}/</code></p>{/if}
     <p class="link">
       {#if live}<button type="button" class="quiet" onclick={() => copy(`${site!.address}/${g.link}/`)}>Copy link</button>{/if}
-      <button type="button" class="quiet" onclick={() => { if (confirm(`Give ${g.name} a new link? Their old one will stop working.`)) run(() => api.newLink(g.id), 'New link made') }}>New link</button>
+      {#if world.playerPage}<button type="button" class="quiet" onclick={() => { if (confirm(`Give ${g.name} a new link? Their old one will stop working.`)) run(() => api.newLink(g.id), 'New link made') }}>New link</button>{/if}
       <button type="button" class="quiet" onclick={() => { if (confirm(`Delete ${g.name}, the record of what they have learned, and everything you changed only for them?`)) run(() => api.deleteGroup(g.id), `${g.name} deleted`) }}>Delete</button>
     </p>
   </div>
 {:else}{#if players}<p>There are no groups yet. Add the first one here.</p>{/if}{/each}
 <form class="new" onsubmit={add}><input id="g-new" aria-label="New group's name" placeholder="New group's name" bind:value={adding} maxlength="60" required /><button class="quiet">Add group</button></form>
 <p role="status">{status}</p>
-<p class="help">Anyone with a group's link can read that group's version, so share it only with them.</p>
+{#if world.playerPage}<p class="help">Anyone with a group's link can read that group's version, so share it only with them.</p>{/if}

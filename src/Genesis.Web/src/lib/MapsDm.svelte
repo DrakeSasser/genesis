@@ -7,6 +7,7 @@
   import PinForm from './PinForm.svelte'
   import { tip } from './tip'
   import VersionChip from './VersionChip.svelte'
+  import { world } from './world.svelte'
 
   let { maps, mode, groups, group, version, remove, changes, showVersion, at = $bindable(), article, quiet, changed, sent }: {
     /** Already cut down to what matters for the group at the table. */ maps: BookMap[]; mode: Mode; groups: NamedId[]; /** The group at the table. */ group?: NamedId
@@ -47,7 +48,7 @@
 
   function who(x: { knownToAll?: boolean; knownBy?: string[] | null; waiting?: string[] | null }, all = x.knownToAll) {
     if (version) return x.waiting?.includes(version.id) ? `${version.name} will see this when you publish.` : x.knownBy?.includes(version.id) ? `${version.name} can see this.` : `Hidden from ${version.name}.`
-    if (all) return 'Every group that has the map can see this, once it is published.'
+    if (all) return `Every group that has the map can see this${world.playerPage ? ', once it is published' : ''}.`
     const now = (x.knownBy ?? []).filter((g) => !x.waiting?.includes(g)).map(nameOf)
     const later = (x.waiting ?? []).map(nameOf)
     return [now.length ? `${now.join(' and ')} can see this.` : later.length ? '' : 'Only you can see this.', later.length ? `${later.join(' and ')} will when you publish.` : ''].filter(Boolean).join(' ')

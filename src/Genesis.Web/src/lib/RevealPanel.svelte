@@ -3,6 +3,7 @@
   import { api, type Beat, type NamedId, type RevealItem, type RevealPreview, type SiteStatus } from './api'
   import { drawShared } from './bookfile'
   import Blocks from './Blocks.svelte'
+  import { world } from './world.svelte'
 
   let { title, items, beat, group, groups, site, done, close }: {
     title: string; items: RevealItem[]; /** The story beat being reached. Its reveals can be left out one by one. */ beat?: Beat; /** Who it goes to. */ group: string
@@ -43,7 +44,8 @@
       const { published } = await work()
       revealed = after
       status = after ? `Revealed to ${groupName}.` : `Taken back from ${groupName}.`
-      if (!published) status += ' They get it when you first publish.'
+      if (!world.playerPage) { /* there is nothing to send */ }
+      else if (!published) status += ' They get it when you first publish.'
       else if (site?.state === 'off') status += ' Upload the site folder to send it.'
       await done()
       if (!after) await look()

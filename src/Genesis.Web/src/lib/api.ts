@@ -1,5 +1,6 @@
 import type { Area, RefKind } from './findentries'
 import type { CommentsState, Thread } from './comments.svelte'
+import { world, type WorldInfo } from './world.svelte'
 
 export interface NamedId { id: string; name: string }
 export interface Fact { label: string; value: string }
@@ -113,33 +114,57 @@ export class ApiError extends Error {
   constructor(message: string, readonly status: number) { super(message) }
 }
 
+/** Says which world this page shows, so nothing from an old tab lands in another. */
+const from = (): Record<string, string> => (world.id ? { 'X-World': world.id } : {})
+function refused(status: number, message?: string): never {
+  if (status === 421) world.moved = message ?? 'Another world is open. Reload this page.'
+  throw new ApiError(message ?? `Error ${status}`, status)
+}
+
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   let r: Response
   try {
     r = await fetch('/api/' + path, {
       method,
-      headers: body ? { 'Content-Type': 'application/json' } : {},
+      headers: body ? { 'Content-Type': 'application/json', ...from() } : from(),
       body: body ? JSON.stringify(body) : undefined,
     })
   } catch {
     throw new ApiError("Can't reach Genesis. Is its window still open?", 0)
   }
-  if (!r.ok) throw new ApiError((await r.json().catch(() => null))?.message ?? `Error ${r.status}`, r.status)
+  if (!r.ok) refused(r.status, (await r.json().catch(() => null))?.message)
   return r.json()
 }
 
 /** Sends a file as it is. */
 async function send(path: string, type: string, data: Blob) {
   let r: Response
-  try { r = await fetch('/api/' + path, { method: 'PUT', headers: { 'Content-Type': type }, body: data }) } catch { throw new ApiError("The file couldn't be sent. Is the Genesis window still open?", 0) }
+  try { r = await fetch('/api/' + path, { method: 'PUT', headers: { 'Content-Type': type, ...from() }, body: data }) } catch { throw new ApiError("The file couldn't be sent. Is the Genesis window still open?", 0) }
   const said = await r.json().catch(() => null)
-  if (!r.ok) throw new ApiError(said?.message ?? `Error ${r.status}`, r.status)
+  if (!r.ok) refused(r.status, said?.message)
   return said
 }
 
 const of = (group?: string) => (group ? '?group=' + encodeURIComponent(group) : '')
 
+type AllWorlds = { open: string; worlds: WorldInfo[] }
+
 export const api = {
+  worlds: () => call<AllWorlds>('GET', 'worlds'),
+  /** Makes an empty one. It isn't open yet. */
+  newWorld: (name: string) => call<{ id: string }>('POST', 'worlds', { name }),
+  /** The one that's open. */
+  renameWorld: (name: string) => call<AllWorlds>('PUT', 'worlds/name', { name }),
+  usePlayerPage: (yes: boolean) => call<AllWorlds>('PUT', 'worlds/player-page', { yes }),
+  openWorld: (id: string) => call<{ id: string }>('POST', 'worlds/open', { id }),
+  /** Genesis starts again to open another world. Waits until it has. */
+  async worldReady(id: string) {
+    for (let n = 0; n < 100; n++) {
+      await new Promise((r) => setTimeout(r, 150))
+      try { const r = await fetch('/api/worlds'); if (r.ok && (await r.json()).open === id) return } catch { /* still starting */ }
+    }
+    throw new ApiError("The other world didn't open. Look in the Genesis window, then reload this page.", 0)
+  },
   /** With a group, that group's version. Without one, the base. The same goes for the others here that take a group. */
   book: (group?: string) => call<Book>('GET', 'book' + of(group)),
   names: (group?: string) => call<NamedId[]>('GET', 'names' + of(group)),

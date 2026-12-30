@@ -72,6 +72,7 @@ def genesis(world_path, publish=None, references=None, cwd=REPO, env=None, **mor
         'WorldPath': world_path,
         'PublishPath': publish or temp('publish-' + os.path.basename(world_path)),
         'ReferencesPath': references or temp('references-' + os.path.basename(world_path)),
+        'WorldsPath': temp('worlds-' + os.path.basename(world_path)),
         **more,
     }
     return start('dotnet', 'run', '--project', 'src/Genesis.Api', '--', *[x for k, v in say.items() for x in ('--Genesis:' + k, v)], cwd=cwd, env=env)
