@@ -100,6 +100,7 @@ Text always moves in this order: **files, then the filter, then assembly, then t
 | `References.cs` | The DM's books and what was found in them. `WorldStore` and `Publisher` only get it as `ISources`, on purpose |
 | `Sources.cs` | `ISources`, which is all the player site can ask about the books, and reading `[[ref:…]]` links |
 | `Rules.cs` | The free rules: finding one by name, and the files that pages fetch. Players' files leave out kinds that are off |
+| `Marks.cs` | Takes styles, sizes and web links out of text that is quoted in plain words |
 | `Todos.cs` | Finds, fills in and restores `{todo}` markers, and works out what an edit replaced |
 
 ### Genesis.Api: the local server
@@ -119,6 +120,8 @@ Text always moves in this order: **files, then the filter, then assembly, then t
 | `Player.svelte`, `player.ts` | The player's page. A separate build, with no editing or reveal code in it |
 | `BookView.svelte`, `Blocks.svelte`, `Cover.svelte`, `Contents.svelte`, `SearchBox.svelte`, `Recent.svelte` | Parts of the book, shared by both pages |
 | `Editor.svelte`, `TextBox.svelte` | Writing, with link suggestions |
+| `FormatBar.svelte`, `format.ts` | The buttons for styles, sizes, lists and web links, and what each does to the text |
+| `marks.ts` | Shows underline, sizes and web links. Shared with the comment service, which has to ignore sizes |
 | `NewArticle.svelte`, `DeleteArticle.svelte` | The windows for starting and deleting an article |
 | `Dice.svelte`, `dice.ts` | The dice tray, and its sums |
 | `GroupPage.svelte`, `VersionPage.svelte`, `words.ts` | The page about one group, the list of what is different on it, and marking the words that differ |
@@ -211,11 +214,15 @@ Only name, type, the reference and who can see it can be changed in the app. The
 | `{dm: text}` | DM-only words inside a sentence. Can't be revealed on its own | Nothing |
 | `:::hook` ... `:::` | Something that might happen | Nothing |
 | `:::read-aloud` ... `:::` | Boxed text to read out | The text |
+| `**bold**`, `*italics*`, `++underline++`, `~~crossed out~~` | Styles | The same |
+| `==S: text==`, `==L: text==`, `==XL: text==` | Text size, relative to the reader's own. There is no mark for the usual size | The same |
+| `[words](https://…)` | Link to a website. Opens in a new tab, and doesn't tell it where the reader came from | The same |
 | `{todo: text}` | A gap to fill in | Nothing, and publishing warns about the hole |
 | `{check insight 15}` | Skill check | The skill without the DC |
 | `![[picture.png]]` | Picture | Nothing. Only the cover is sent |
 | `# Line` | Subtitle of the article | The text |
 
+- Styles and sizes stay inside one paragraph. None of them uses braces, so they can't get in the way of removing DM-only notes.
 - **One secret per block**, so each can be revealed alone. Blocks do not nest.
 - A block that is never closed hides the rest of the article. An unknown block type counts as DM-only.
 - A `{dm: }` note can hold other markers. It ends at its own closing brace, or hides the rest of its block if it has none.
@@ -690,6 +697,7 @@ One check makes sure no name from the real world has slipped into the code, docs
 | File | Covers |
 |---|---|
 | `editing.py`, `todos.py` | Writing, links, the outline, and gaps to fill in |
+| `formatting.py` | Styles, sizes, lists and web links, and how they look to players |
 | `player_view.py`, `story_beats.py` | Who may see what, and revealing it in play |
 | `group_articles.py`, `group_profiles.py` | What differs for one group (section 5a) |
 | `maps.py`, `dice.py` | Maps and dice, with touch |

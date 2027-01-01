@@ -1,8 +1,10 @@
 <script lang="ts">
+  import { lines, linkAt, resize, style, webLink, type Edit, type Style, type WebLink } from './format'
   import { norm } from './markdown'
+  import type { Size } from './marks'
   import { aboutRule, ruleLink, rules } from './rules.svelte'
 
-  let { value = $bindable(), names, refs = [], label, rows = 12 }: { value: string; names: string[]; /** Names of entries in the DM's books, offered after "ref:". */ refs?: string[]; label: string; rows?: number } = $props()
+  let { value = $bindable(), names, refs = [], label, rows = 12, plain = false, onlink }: { value: string; names: string[]; /** Names of entries in the DM's books, offered after "ref:". */ refs?: string[]; label: string; rows?: number; /** Its text isn't an article's, so it can't be formatted. */ plain?: boolean; /** Ctrl+K, if there's somewhere to type an address. */ onlink?: () => void } = $props()
   let box: HTMLTextAreaElement
   let hits = $state<{ put: string; name: string; about?: string }[]>([])
   let at = $state(0)
@@ -17,6 +19,15 @@
     }
     if (selectFrom !== undefined) box.setSelectionRange(selectFrom, selectTo ?? selectFrom)
   }
+
+  const apply = (e?: Edit) => { if (e) put(e.from, e.to, e.text, e.start, e.end); else box.focus() }
+  /** Turns a style on or off for the selected words, or for the word the cursor is in. */
+  export const dress = (kind: Style) => apply(style(value, box.selectionStart, box.selectionEnd, kind))
+  export const size = (to?: Size) => apply(resize(value, box.selectionStart, box.selectionEnd, to))
+  export const list = (kind: 'bullets' | 'numbers' | 'heading') => apply(lines(value, box.selectionStart, box.selectionEnd, kind))
+  export const webLinkHere = () => linkAt(value, box.selectionStart, box.selectionEnd)
+  export const putWebLink = (at: WebLink, words: string, to: string) => apply(webLink(at, words, to))
+  export const focus = () => box.focus()
 
   /** Puts the selected words in a block of their own, splitting the paragraph if needed. */
   export function block(kind: 'dm' | 'hook' | 'read-aloud') {
@@ -83,7 +94,13 @@
     hits = []
   }
 
+  const keys: Record<string, Style> = { b: 'bold', i: 'italic', u: 'underline' }
   function key(e: KeyboardEvent) {
+    if (!plain && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
+      const k = e.key.toLowerCase()
+      if (keys[k]) { e.preventDefault(); dress(keys[k]); return }
+      if (k === 'k' && onlink) { e.preventDefault(); onlink(); return }
+    }
     if (!hits.length) return
     if (e.key === 'ArrowDown') at = (at + 1) % hits.length
     else if (e.key === 'ArrowUp') at = (at + hits.length - 1) % hits.length

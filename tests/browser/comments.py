@@ -12,6 +12,12 @@ from playwright.sync_api import sync_playwright as P
 from kit import *
 
 W = world('comments')
+# Styles and sizes inside the words that get commented on, which every side has to see past.
+osric = W + '/articles/person/osric-vane.md'
+with open(osric, encoding='utf-8') as f:
+    styled = f.read().replace('asks for the window seat', 'asks ==L: for the ++window++ seat==').replace('paid the one witness in cheese', 'paid the ==S: one **witness**== in ~~cheese~~')
+with open(osric, 'w', encoding='utf-8') as f:
+    f.write(styled)
 open(W + '/site.json', 'w').write('{"project":"my-world","address":"http://127.0.0.1:8788"}')
 groups = [
     dict(id='tuesday', name='Tuesday Crew', articles=['person/osric-vane', 'place/candlewick', 'person/maren-holt'], parts=[]),
@@ -48,7 +54,7 @@ def http(m, u, b=None, h={}):
         return e.code, (json.loads(t) if t[:1] in b'{[' else t[:80])
 
 
-SELECT = '''([id,text])=>{const a=document.getElementById(id);const w=document.createTreeWalker(a,4);for(let n=w.nextNode();n;n=w.nextNode()){const i=n.data.indexOf(text);if(i>=0){n.parentElement.scrollIntoView({block:'center'});const r=document.createRange();r.setStart(n,i);r.setEnd(n,i+text.length);const s=getSelection();s.removeAllRanges();s.addRange(r);return true}}return false}'''
+SELECT = '''([id,text])=>{const a=document.getElementById(id);const w=document.createTreeWalker(a,4);const all=[];let t='';for(let n=w.nextNode();n;n=w.nextNode()){all.push([n,t.length]);t+=n.data}const i=t.indexOf(text);if(i<0)return false;const at=(x,end)=>{const [n,s]=all.findLast(([,s])=>end?s<x:s<=x);return [n,x-s]};const r=document.createRange();r.setStart(...at(i,false));r.setEnd(...at(i+text.length,true));r.startContainer.parentElement.scrollIntoView({block:'center'});const s=getSelection();s.removeAllRanges();s.addRange(r);return true}'''
 HL = "n=>[...(CSS.highlights.get(n)||[])].map(r=>r.toString())"
 try:
     with P() as p:

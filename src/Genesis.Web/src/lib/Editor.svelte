@@ -3,6 +3,7 @@
   import { api, ApiError, type Article, type Book, type ChapterText, type NamedId, type OutlineText, type Panel, type Replaced } from './api'
   import Access from './Access.svelte'
   import BookLinks from './BookLinks.svelte'
+  import FormatBar from './FormatBar.svelte'
   import PickRef from './PickRef.svelte'
   import { refs } from './refs.svelte'
   import { rules } from './rules.svelte'
@@ -30,6 +31,7 @@
   let busy = $state(false)
   let clean = $state('')
   let box = $state<TextBox>()
+  let bar = $state<FormatBar>()
   let form: HTMLFormElement
 
   const now = $derived(JSON.stringify(article ?? chapter ?? outline ?? null))
@@ -114,12 +116,13 @@
   {/if}
 
   {#snippet tools()}
-    <div class="tools" role="toolbar" aria-label="Formatting">
+    <FormatBar bind:this={bar} {box} />
+    <div class="tools" role="toolbar" aria-label="Blocks and links">
       <button type="button" onclick={() => box?.block('dm')}>DM only</button>
       <button type="button" onclick={() => box?.block('hook')}>Possible plot</button>
       <button type="button" onclick={() => box?.block('read-aloud')}>Read aloud</button>
       <button type="button" onclick={() => { if (!box?.unblock()) status = 'Put the cursor inside a block first' }}>Remove block</button>
-      <button type="button" onclick={() => box?.mark('[[', ']]')}>Link</button>
+      <button type="button" onclick={() => box?.mark('[[', ']]')} {@attach tip('Link to another article')}>Article link</button>
       {#if refs.books.length}<button type="button" onclick={() => box?.mark('[[ref:', ']]')} {@attach tip('Link to an entry in your books')}>Book link</button>{/if}
       {#if rules.ready}<button type="button" onclick={() => box?.mark('[[rule:', ']]')} {@attach tip('Link to a condition, spell, creature or anything else in the free rules')}>Rules link</button>{/if}
       <button type="button" onclick={() => box?.mark('{todo: ', '}')}>To-do</button>
@@ -134,19 +137,19 @@
       <Access bind:all={article.knownToAll} bind:groups={article.groups} choices={groups} {had} only={version} />
     </div>
     {@render tools()}
-    <TextBox bind:this={box} bind:value={article.body} names={names.map((n) => n.name)} refs={refs.names} label="Article text" />
+    <TextBox bind:this={box} bind:value={article.body} names={names.map((n) => n.name)} refs={refs.names} label="Article text" onlink={() => bar?.startLink()} />
     <BookLinks bind:text={article.body} />
   {:else if chapter}
     <div class="fields">
       <label>Players<select id="f-known" bind:value={chapter.knownToAll}><option value={false}>Intro and outro hidden</option><option value={true}>Shown to anyone who can see this chapter</option></select></label>
     </div>
     {@render tools()}
-    <TextBox bind:this={box} bind:value={chapter[which]} names={names.map((n) => n.name)} refs={refs.names} label="Chapter {which}" />
+    <TextBox bind:this={box} bind:value={chapter[which]} names={names.map((n) => n.name)} refs={refs.names} label="Chapter {which}" onlink={() => bar?.startLink()} />
     <BookLinks bind:text={chapter[which]} />
   {:else if outline}
     {#if version}<p class="help">This is the order of {whose(version.name)} book. Whatever you don't move here keeps following the base.</p>{/if}
     <p class="help"><b># Title</b> starts a chapter. <b>= Title</b> is a heading inside it. Every other line is an article's name. Indent two spaces to nest. Move lines to reorder the book.</p>
-    <TextBox bind:value={outline.text} names={[]} label="Outline" />
+    <TextBox bind:value={outline.text} names={[]} label="Outline" plain />
   {/if}
 
   <footer>

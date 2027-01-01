@@ -71,7 +71,7 @@ public static partial class Comments
         return Letters(string.Join(' ', i.Blocks.Select(b => $"{Plain(b.Text)} {Rows(b.Rows)}").Prepend(Rows(i.Facts)).Prepend(i.Name)));
     }
 
-    private static string Plain(string markdown) => ListPattern().Replace(LinkPattern().Replace(ImagePattern().Replace(markdown, ""), "$1"), "");
+    private static string Plain(string markdown) => ListPattern().Replace(LinkPattern().Replace(ImagePattern().Replace(Marks.Unsized(markdown), ""), "$1"), "");
 
     [GeneratedRegex(@"!\[[^\]]*\]\([^)]*\)")] private static partial Regex ImagePattern();
     [GeneratedRegex(@"\[([^\]]*)\]\([^)]*\)")] private static partial Regex LinkPattern();

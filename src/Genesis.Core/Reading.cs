@@ -77,7 +77,8 @@ public static partial class ReadingFilter
                 if (b.PartId is null || !reader.Parts.Contains($"{id}#{b.PartId}")) continue;
                 kind = BlockKind.Text; // learned, so it reads as ordinary text
             }
-            var text = CheckPattern().Replace(ImagePattern().Replace(InlinePattern().Replace(b.Text, ""), ""), m => (m.Groups[1].Success ? m.Groups[1].Value + char.ToUpperInvariant(m.Groups[2].Value[0]) + m.Groups[2].Value[1..] : m.Groups[2].Value) + " check").Trim(); // players never get the DC
+            var text = CheckPattern().Replace(ImagePattern().Replace(InlinePattern().Replace(b.Text, ""), ""), m => (m.Groups[1].Success ? m.Groups[1].Value + char.ToUpperInvariant(m.Groups[2].Value[0]) + m.Groups[2].Value[1..] : m.Groups[2].Value) + " check"); // players never get the DC
+            text = EmptySizePattern().Replace(text, "").Trim(); // all it held was a DM note
             if (text.Length > 0) result.Add(new(kind, text));
         }
         return result;
@@ -92,5 +93,6 @@ public static partial class ReadingFilter
     internal const string InlineDm = @"\{dm" + ToItsEnd;
     [GeneratedRegex(@"\{(?:dm|todo)" + ToItsEnd)] private static partial Regex InlinePattern();
     [GeneratedRegex(@"!\[\[.*?\]\]")] private static partial Regex ImagePattern();
+    [GeneratedRegex(@"==(?:S|L|XL):\s*==")] private static partial Regex EmptySizePattern();
     [GeneratedRegex(@"(\A|[.!?]\s+|\n)?\{check ([a-zA-Z ]+?)\s*\d*\}")] private static partial Regex CheckPattern();
 }

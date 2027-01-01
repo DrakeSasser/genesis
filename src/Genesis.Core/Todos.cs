@@ -119,10 +119,10 @@ public static partial class Todos
 
     private static string Plain(string s)
     {
-        s = LinkPattern().Replace(s, "$1");
+        s = Marks.Plain(LinkPattern().Replace(s, "$1"));
         s = Marker().Replace(s, m => $"[{TextOf(m)}]");
         s = OtherMarkerPattern().Replace(s, "");
-        return MarkupPattern().Replace(s, "").Replace("}", "");
+        return MarkupPattern().Replace(Marks.Halves(s), "").Replace("}", "");
     }
 
     private const string Gone = "\u0001";

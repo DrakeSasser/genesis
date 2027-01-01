@@ -47,6 +47,24 @@ Check("A DM-only note with another marker inside is hidden to its end", w =>
     }
 });
 
+Check("Text formatting never shows a secret, and quotes leave it out", w =>
+{
+    w.Fixture();
+    string Town(string body) { w.File("articles/place/town.md", $"---\nname: \"Town\"\ntype: \"place\"\nvisibility: \"dm\"\n---\n\n{body}\n"); return w.Text("tuesday"); }
+    foreach (var around in new[] { "**|**", "++|++", "~~|~~", "==L: |==", "==XL: ++**|**++==" }.Select(a => a.Split('|')))
+    {
+        var text = Town($"{around[0]}Open {{dm: Sly {around[0]}deep{around[1]} tail}} end{around[1]}");
+        Has(text, "Open"); Has(text, "end"); Lacks(text, "Sly"); Lacks(text, "deep"); Lacks(text, "tail");
+        text = Town($"Open. {{dm: {around[0]}Sly {{todo: who}}{around[1]} tail}}\n\n:::dm\n{around[0]}Covert{around[1]}\n:::");
+        Has(text, "Open"); Lacks(text, "Sly"); Lacks(text, "who"); Lacks(text, "tail"); Lacks(text, "Covert");
+    }
+    Lacks(Town("Open.\n\n==L: {dm: Sly}=="), "==");
+    Town("==L: The ++grand++ ~~old~~ inn, {todo: its name}, is **here**== and [online](https://a.example/b).\n\n:::dm #x\n==S: The ++cellar++ is [wet](https://a.example)==\n:::");
+    var place = Todos.All(w.Store.Load()).Single(t => t.Text == "its name").Places.Single();
+    Equal("The grand old inn, |, is here and online.", place.Before + "|" + place.After);
+    Equal("The cellar is wet", Beats.Parts(w.Store.Load().ById("place/town")!).Single().Text);
+});
+
 Check("To-dos are listed in the book's order, and exact matches are grouped", w =>
 {
     w.TodoFixture();

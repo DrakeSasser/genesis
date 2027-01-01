@@ -65,7 +65,7 @@ public static partial class Beats
 
     private static string Start(string text)
     {
-        text = SpacePattern().Replace(MarkupPattern().Replace(LinkPattern().Replace(text, "$1"), ""), " ").Trim();
+        text = SpacePattern().Replace(MarkupPattern().Replace(Marks.Plain(LinkPattern().Replace(text, "$1")), ""), " ").Trim();
         return text.Length <= 110 ? text : text[..(text.LastIndexOf(' ', 110) is var at && at > 0 ? at : 110)] + "…";
     }
 

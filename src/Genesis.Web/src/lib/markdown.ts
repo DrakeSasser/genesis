@@ -1,8 +1,10 @@
 import MarkdownIt from 'markdown-it'
 import type { Block, Book } from './api'
+import { marks, unsized } from './marks'
 
 // html: false means anything typed as HTML is shown as text, so the output is safe to insert.
 const md = new MarkdownIt({ html: false })
+marks(md)
 
 // A "# Line" inside an article is its subtitle. Real headings come from the outline.
 md.renderer.rules.heading_open = (t, i) => (t[i].tag === 'h1' ? '<p class="deck">' : '<h6>')
@@ -37,10 +39,11 @@ export const norm = (s: string) =>
 
 const plain = (blocks: Block[]) =>
   blocks
-    .map((b) => (b.rows ? b.rows.map((r) => `${r.label} ${r.value}`).join(', ') : b.text))
+    .map((b) => (b.rows ? b.rows.map((r) => `${r.label} ${r.value}`).join(', ') : unsized(b.text)))
     .join(' ')
     .replace(/!\[.*?\]\(.*?\)/g, '')
-    .replace(/\[([^\]]*)\]\(#.*?\)/g, '$1')
+    .replace(/\[([^\]]*)\]\(.*?\)/g, '$1')
+    .replace(/(\+\+|~~)(?=\S)(.+?)(?<=\S)\1/g, '$2')
     .replace(/\{ref: .*?\|(.*?)\|\w*\}/g, '$1')
     .replace(/\{rule: (.*?)\|.*?\}/g, '$1')
     .replace(/\{source: (.*?)\|(.*?)\|(\d+)\|(\w*)\}/g, (_, words: string, book: string, page: string, key: string) => (key && words ? words : `${words} (${book}, PDF p. ${page})`))

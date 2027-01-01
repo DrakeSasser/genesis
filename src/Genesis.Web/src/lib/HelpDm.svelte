@@ -24,6 +24,9 @@ The Count has come to the window every night, and she has started to answer him.
     ['[[ref:Tarokka Deck|the cards]]', 'The same, with your own words. Players only see the words'],
     ['[[rule:Frightened]]', 'A link to the built-in rules. Players can open it. Also works for spells, creatures, items and the rest'],
     ['[[monster:Zombie|the thing in the crypt]]', 'The same, with your own words. Players only see the words'],
+    ['**bold**  *italics*  ++underline++  ~~crossed out~~', 'The usual styles. They can be combined'],
+    ['==S: small==  ==L: large==  ==XL: extra large==', "Text size. It follows each reader's own text size in Display"],
+    ['[a map](https://www.example.com)', 'A link to a website. It opens in a new tab, and players see it too'],
     [':::dm … :::', 'A DM-only part. Can be revealed on its own later. Put one secret in each'],
     ['{dm: … }', 'A DM-only note inside a sentence. Players never get it'],
     [':::hook … :::', 'Something that might happen. Players never get it'],
@@ -53,7 +56,8 @@ The Count has come to the window every night, and she has started to answer him.
   <ol>
     <li>In <b>Build</b>, choose <b>New article</b>. Give it a name, a type and a chapter. Types are for sorting your own notes. If none of the built-in ones fit, add your own in <b>Settings</b>, then <b>Article types</b>.</li>
     <li>Choose <b>who can see it</b>. Leave it alone and only you can.</li>
-    <li>Write. The buttons above the text add DM-only parts, links and to-dos for you.</li>
+    <li>Write. The top row of buttons changes how words look: select them first, or click inside a single word. Press the button again to undo it. <kbd>Ctrl</kbd>+<kbd>B</kbd>, <kbd>I</kbd> and <kbd>U</kbd> also work, and <kbd>Ctrl</kbd>+<kbd>K</kbd> adds a web link.</li>
+    <li>The second row adds DM-only parts, links to other articles and to-dos.</li>
     <li>Save with <b>Ctrl+S</b>. The book updates beside you.</li>
   </ol>
   <figure>
